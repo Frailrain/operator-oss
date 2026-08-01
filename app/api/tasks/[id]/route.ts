@@ -3,6 +3,7 @@ import { getTask, getProject, updateTask, deleteTask, listMessages, getTaskUsage
 import { removeWorktree } from "@/lib/git";
 import { removeTaskUploads } from "@/lib/uploads";
 import { abortTurn } from "@/lib/abort";
+import { publish } from "@/lib/events";
 import type { Task } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
@@ -49,6 +50,13 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
   }
   const task = updateTask(id, allowed);
   if (!task) return NextResponse.json({ error: "not found" }, { status: 404 });
+  // Fan the settled status out on the lifecycle bus so any other tab (or the
+  // same tab viewing another project) refreshes its cached row — this is what
+  // lets a dependent task's "Blocked by …" chip clear the moment its blocker
+  // is marked done, without a page reload. Only for status edits: the other
+  // whitelisted fields (title, priority, model, …) don't gate anything the
+  // global stream drives.
+  if ("status" in allowed) publish(id, { type: "status_changed", status: task.status });
   return NextResponse.json({ ...task, depends_on: getTaskDeps(id) });
 }
 

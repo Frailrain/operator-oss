@@ -25,6 +25,8 @@ function coarse(ev: TaskStreamEvent): GlobalTaskEvent["event"] | null {
       return "ask_answered";
     case "suggested":
       return "suggested";
+    case "status_changed":
+      return "status_changed";
     case "turn_end":
       return "turn_end";
     default:

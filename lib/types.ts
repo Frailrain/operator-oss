@@ -228,6 +228,7 @@ export type TaskStreamEvent =
   | { type: "dequeued"; msgId: string }
   | { type: "snapshot"; messages: Message[]; pending: PendingMessage[]; running: boolean }
   | AgentAuthEvent
+  | { type: "status_changed"; status: Status }
   | { type: "turn_end" };
 
 // An agent's credentials died (broken=true) or started working again
@@ -251,7 +252,7 @@ export type AgentAuthEvent = {
 // and the "N need you" pill live for tasks whose transcript stream isn't open.
 export type GlobalTaskEvent = {
   type: "task";
-  event: "turn_started" | "awaiting_input" | "ask_answered" | "suggested" | "turn_end";
+  event: "turn_started" | "awaiting_input" | "ask_answered" | "suggested" | "status_changed" | "turn_end";
   taskId: string;
   projectId: string;
   running: boolean;
