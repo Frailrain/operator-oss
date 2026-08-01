@@ -35,6 +35,7 @@ export function useOrchestrator() {
   const [running, setRunning] = useState<Set<string>>(new Set());
   const [modal, setModal] = useState<Modal>(null);
   const [editId, setEditId] = useState<string | null>(null);
+  const [deleteId, setDeleteId] = useState<string | null>(null);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [termOpen, setTermOpen] = useState(false);
   const [termMounted, setTermMounted] = useState(false); // mount once, then keep alive across collapses
@@ -474,11 +475,16 @@ export function useOrchestrator() {
 
   // Hard-deletes the task (and its worktree/branch server-side), closes the edit
   // modal, and drops it from the selection if it was the one being viewed.
+  // The projects list is refetched so the rail's task_count / awaiting_count
+  // (server-computed, not derivable from the local task array) stay in sync —
+  // matches the createProject / removeProject pattern.
   const removeTask = async (id: string) => {
     await jsend(`/api/tasks/${id}`, "DELETE");
     setTasks((prev) => prev.filter((x) => x.id !== id));
     setEditId(null);
+    setDeleteId(null);
     setSelTask((cur) => (cur === id ? null : cur));
+    try { const ps = await jget<ProjectRow[]>("/api/projects"); setProjects(ps); } catch {}
   };
 
   const startSuggestion = async (id: string) => {
@@ -563,7 +569,7 @@ export function useOrchestrator() {
     projects, activeProjects, deprecatedProjects, selProj, setSelProj, project,
     tasks, realTasks, suggested, selTask, task, messages, running,
     blockedBy, liveAwaiting, needsYouTotal,
-    modal, setModal, editId, setEditId, view, setView, taskView, setTaskView,
+    modal, setModal, editId, setEditId, deleteId, setDeleteId, view, setView, taskView, setTaskView,
     appearance, setAppearance, appearanceOpen, setAppearanceOpen,
     settings, setSetting, appDefaults, setAppDefault, agents, refreshAgents, brokenAgents,
     onboarding, wizardOpen, finishWizard, rerunOnboarding, nudge, setNudge, onMerged, onPrCreated,
