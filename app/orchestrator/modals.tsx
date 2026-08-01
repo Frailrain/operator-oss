@@ -436,13 +436,14 @@ export function SessionsModal({ project, onClose, onJump }: { project: ProjectRo
   );
 }
 
-export function NewProjectModal({ onClose, onCreate }: { onClose: () => void; onCreate: (i: { name: string; sub: string; color: string; context: string; repo_path: string; branch?: string }) => void | Promise<void> }) {
+export function NewProjectModal({ onClose, onCreate, onOpenImport }: { onClose: () => void; onCreate: (i: { name: string; sub: string; color: string; context: string; repo_path: string; branch?: string }) => void | Promise<void>; onOpenImport?: () => void }) {
   const [name, setName] = useState("");
   const [sub, setSub] = useState("");
   const [context, setContext] = useState("");
   const [repo, setRepo] = useState("");
   const colors = ["#C2603C", "#3E7CA8", "#6B6F8C", "#5C8C5A", "#9A6E14", "#9E5BA0"];
   const [color, setColor] = useState(colors[0]);
+  const showImport = clientFeatures().folderImport && !!onOpenImport;
   // Where the code comes from: a fresh/local folder (the greenfield path) or a
   // clone of one of the user's GitHub repos (the onboarding path).
   const [mode, setMode] = useState<"fresh" | "clone">("fresh");
@@ -502,6 +503,9 @@ export function NewProjectModal({ onClose, onCreate }: { onClose: () => void; on
         <div className="seg">
           <button className={mode === "fresh" ? "on" : ""} onClick={() => setMode("fresh")}>Start fresh</button>
           <button className={mode === "clone" ? "on" : ""} onClick={() => setMode("clone")}>{Icon.github()} Clone from GitHub</button>
+          {showImport && (
+            <button onClick={onOpenImport} title="Scan a parent folder for existing git repos and import them">{Icon.folder()} Import from folder</button>
+          )}
         </div>
       </div>
       {mode === "fresh" ? (
@@ -526,6 +530,155 @@ export function NewProjectModal({ onClose, onCreate }: { onClose: () => void; on
         <div className="lab">What we&apos;re building <span className="opt">— optional, can add later</span></div>
         <textarea value={context} placeholder="Description, stack, conventions…" onChange={(e) => setContext(e.target.value)} />
       </div>
+    </Modal>
+  );
+}
+
+// One row of the folder-import scan result. Mirrors the ScanHit type on the
+// server (lib/folderImport.ts).
+type ScanHit = { path: string; name: string; has_git: boolean; default_branch: string; already_registered: boolean; reason?: string };
+type ScanResult = { root: string; hits: ScanHit[]; capped: boolean };
+type BulkResult = { path: string; ok: boolean; project_id?: string; error?: string };
+type BulkResponse = { results: BulkResult[]; created: number; attempted: number };
+
+// Two-step "Import from folder" modal (gated by ORCH_FEATURE_FOLDER_IMPORT).
+// Step 1: pick a parent folder and scan for git repos. Step 2: review the
+// found repos as a checkbox list and bulk-import. Already-registered and
+// unimportable rows are visible but disabled, with their reason inline —
+// per the brief, so the user sees the full picture without silent drops.
+export function ImportFolderModal({ onClose, onImport, defaultRoot }: { onClose: () => void; onImport: (rows: { path: string; branch?: string; name?: string }[]) => Promise<BulkResponse>; defaultRoot: string }) {
+  const [root, setRoot] = useState(defaultRoot);
+  const [scan, setScan] = useState<ScanResult | null>(null);
+  const [scanning, setScanning] = useState(false);
+  const [scanErr, setScanErr] = useState<string | null>(null);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [importing, setImporting] = useState(false);
+  const [importResult, setImportResult] = useState<BulkResponse | null>(null);
+
+  const importable = (h: ScanHit) => h.has_git && !h.already_registered && !h.reason;
+
+  const doScan = async () => {
+    if (!root.trim() || scanning) return;
+    setScanning(true);
+    setScanErr(null);
+    setScan(null);
+    setSelected(new Set());
+    setImportResult(null);
+    try {
+      const r = await jsend<ScanResult>("/api/projects/scan", "POST", { root: root.trim() });
+      setScan(r);
+      // Pre-check importable + unregistered rows so the user's next click is Import.
+      const preset = new Set<string>();
+      for (const h of r.hits) if (importable(h)) preset.add(h.path);
+      setSelected(preset);
+    } catch (e) {
+      setScanErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  const toggle = (p: string) => setSelected((prev) => {
+    const n = new Set(prev);
+    if (n.has(p)) n.delete(p); else n.add(p);
+    return n;
+  });
+
+  const doImport = async () => {
+    if (!scan || importing) return;
+    const rows = scan.hits
+      .filter((h) => selected.has(h.path) && importable(h))
+      .map((h) => ({ path: h.path, branch: h.default_branch || "main", name: h.name }));
+    if (rows.length === 0) return;
+    setImporting(true);
+    try {
+      const res = await onImport(rows);
+      setImportResult(res);
+      // If everything succeeded, close automatically — the caller has selected
+      // the first new project so there's nothing left to see here.
+      if (res.results.every((r) => r.ok)) onClose();
+    } catch (e) {
+      setImportResult({
+        results: rows.map((r) => ({ path: r.path, ok: false, error: e instanceof Error ? e.message : String(e) })),
+        created: 0,
+        attempted: rows.length,
+      });
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const selectedImportableCount = scan
+    ? scan.hits.filter((h) => selected.has(h.path) && importable(h)).length
+    : 0;
+
+  const errByPath = new Map<string, string>();
+  if (importResult) for (const r of importResult.results) if (!r.ok && r.error) errByPath.set(r.path, r.error);
+
+  return (
+    <Modal title="Import from folder" sub="scan a parent folder for git repos and bulk-create projects" onClose={onClose} width={640}
+      footer={<>
+        <span className="spacer" />
+        <button className="btn btn-ghost" onClick={onClose}>{scan ? "Done" : "Cancel"}</button>
+        {scan && (
+          <button className="btn btn-accent" disabled={importing || selectedImportableCount === 0} onClick={doImport}>
+            {Icon.plus()} {importing ? "Importing…" : `Import ${selectedImportableCount} project${selectedImportableCount !== 1 ? "s" : ""}`}
+          </button>
+        )}
+      </>}>
+      <div className="field">
+        <div className="lab">{Icon.folder()} Parent folder to scan</div>
+        <div style={{ display: "flex", gap: 8 }}>
+          <input type="text" className="ctx-mono" style={{ flex: 1, minWidth: 0 }} value={root}
+            placeholder="/Users/you/dev"
+            onChange={(e) => setRoot(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter") doScan(); }} />
+          <BrowseDirButton initial={root} onPick={setRoot} />
+          <button className="btn btn-accent" style={{ flex: "none" }} disabled={!root.trim() || scanning} onClick={doScan}>
+            {scanning ? "Scanning…" : "Scan"}
+          </button>
+        </div>
+        <div className="hlp">Walks up to three levels deep, stops at the first .git per subtree, skips node_modules / hidden dirs.</div>
+      </div>
+      {scanErr && <ErrNote onRetry={doScan}>{scanErr}</ErrNote>}
+      {scan && (
+        <div className="field">
+          <div className="lab">
+            Found {scan.hits.length} repo{scan.hits.length !== 1 ? "s" : ""}
+            {scan.capped && <span className="opt"> — capped at 200; narrow the root to see the rest</span>}
+          </div>
+          {scan.hits.length === 0 ? (
+            <div className="hlp">No git repos found under this folder.</div>
+          ) : (
+            <div className="dep-list" style={{ maxHeight: 340, overflowY: "auto" }}>
+              {scan.hits.map((h) => {
+                const dis = !importable(h);
+                const importErr = errByPath.get(h.path);
+                const status = h.already_registered ? "already registered"
+                  : h.reason ? h.reason
+                  : `branch: ${h.default_branch || "main"}`;
+                return (
+                  <label key={h.path} className={`dep-row ${selected.has(h.path) ? "on" : ""}`}
+                    style={{ opacity: dis ? 0.55 : 1, cursor: dis ? "not-allowed" : "pointer" }}>
+                    <input type="checkbox" disabled={dis || importing} checked={selected.has(h.path)} onChange={() => toggle(h.path)} />
+                    <span className="dep-title" style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
+                      <span style={{ fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{h.name}</span>
+                      <span className="ctx-mono" style={{ fontSize: 11, color: "var(--ink-4)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={h.path}>{h.path}</span>
+                      {importErr && <span style={{ color: "var(--red)", fontSize: 11 }}>Import failed: {importErr}</span>}
+                    </span>
+                    <span className="dep-status" style={{ color: dis ? "var(--ink-4)" : "var(--ink-3)" }}>{status}</span>
+                  </label>
+                );
+              })}
+            </div>
+          )}
+          {importResult && importResult.created > 0 && !importResult.results.every((r) => r.ok) && (
+            <div className="hlp" style={{ marginTop: 8, color: "var(--amber)" }}>
+              Imported {importResult.created} of {importResult.attempted}. Failed rows show their error above.
+            </div>
+          )}
+        </div>
+      )}
     </Modal>
   );
 }

@@ -25,12 +25,18 @@ export interface Features {
    *  stay opt-in via ORCH_SERVICE_HOSTS (lib/service-host.mjs), so enabling
    *  services exposes nothing publicly. */
   services: boolean;
+  /** Project folder bulk import — the "Import from folder" mode in the New
+   *  Project modal plus the /api/projects/scan and /api/projects/bulk endpoints
+   *  that back it. Off by default: the flag keeps upstream rebases clean while
+   *  the feature is a local-only patch (see brief 4). */
+  folderImport: boolean;
 }
 
 export const DEFAULT_FEATURES: Features = {
   livePreview: false,
   omniSearch: false,
   services: true,
+  folderImport: false,
 };
 
 const truthy = (v: string | undefined) => v === "1" || v === "true" || v === "on";
@@ -45,6 +51,7 @@ export function resolveFeatures(): Features {
     livePreview: flag(process.env.ORCH_FEATURE_LIVE_PREVIEW, DEFAULT_FEATURES.livePreview),
     omniSearch: flag(process.env.ORCH_FEATURE_OMNI_SEARCH, DEFAULT_FEATURES.omniSearch),
     services: flag(process.env.ORCH_FEATURE_SERVICES, DEFAULT_FEATURES.services),
+    folderImport: flag(process.env.ORCH_FEATURE_FOLDER_IMPORT, DEFAULT_FEATURES.folderImport),
   };
 }
 

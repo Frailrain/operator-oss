@@ -13,7 +13,7 @@ import { useGlobalEvents } from "./useGlobalEvents";
 import { usePrefs } from "./usePrefs";
 import { useRecaps } from "./useRecaps";
 
-type Modal = null | "task" | "context" | "project" | "sessions";
+type Modal = null | "task" | "context" | "project" | "sessions" | "importFolder";
 
 // The orchestrator's single source of truth: all client state, the derived
 // views over it, the data-loading effects, and every action callback. Returns a
@@ -543,6 +543,24 @@ export function useOrchestrator() {
     setSelTask(null);
     setModal(null);
   };
+  // Bulk-create from the folder-import review step. Selects the first freshly
+  // created project so the user lands on something to confirm the import
+  // worked; keeps the modal open when nothing was created (nothing to select
+  // and the caller wants to show per-row errors).
+  const importFolderProjects = async (rows: { path: string; branch?: string; name?: string }[]) => {
+    const res = await jsend<{ results: { path: string; ok: boolean; project_id?: string; error?: string }[]; created: number; attempted: number }>(
+      "/api/projects/bulk",
+      "POST",
+      { projects: rows },
+    );
+    if (res.created > 0) {
+      const ps = await jget<ProjectRow[]>("/api/projects");
+      setProjects(ps);
+      const firstNewId = res.results.find((r) => r.ok)?.project_id;
+      if (firstNewId) { setSelProj(firstNewId); setSelTask(null); }
+    }
+    return res;
+  };
   const reorderProjects = useCallback((ids: string[]) => {
     // Optimistically reorder, then persist. On failure, reload from server.
     // `ids` covers only the active list; deprecated projects keep their order.
@@ -606,7 +624,7 @@ export function useOrchestrator() {
     setSelTask, fetchRecap, runTurn, answerQuestion, stopTurn, cancelQueued, resolveConflictsWithAI,
     selectProject, jumpToNeedsYou, goToTask, clearSession, setStatus, setPriority, setModel,
     setReasoning, setPermission, createTask, saveTask, removeTask, moveTask, startSuggestion, acceptSuggestion,
-    dismissSuggestion, saveContext, createProject, reorderProjects, removeProject, setDeprecated,
+    dismissSuggestion, saveContext, createProject, importFolderProjects, reorderProjects, removeProject, setDeprecated,
     resetSettings, setProjectDefaultAgent,
   };
 }

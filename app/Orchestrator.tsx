@@ -16,7 +16,7 @@ import { AppearancePanel } from "./orchestrator/AppearancePanel";
 import { ColResize, ColRail, TerminalDrawer, BootSkeleton } from "./orchestrator/Layout";
 import { ServicesDrawer } from "./orchestrator/Services";
 import { clientFeatures } from "@/lib/features";
-import { NewTaskModal, EditTaskModal, ContextModal, NewProjectModal, SessionsModal } from "./orchestrator/modals";
+import { NewTaskModal, EditTaskModal, ContextModal, NewProjectModal, SessionsModal, ImportFolderModal } from "./orchestrator/modals";
 import { OnboardingWizard } from "./orchestrator/OnboardingWizard";
 import { AgentNudge, AgentAuthBanner } from "./orchestrator/AgentConnect";
 import { WelcomeCoach, WelcomeNudge } from "./orchestrator/Welcome";
@@ -545,7 +545,14 @@ export default function Orchestrator() {
         <EditTaskModal task={o.tasks.find((t) => t.id === o.editId)!} tasks={o.realTasks} onClose={() => o.setEditId(null)} onSave={o.saveTask} onDelete={o.removeTask} />
       )}
       {o.modal === "context" && project && <ContextModal project={project} agents={o.agents} onSetDefaultAgent={o.setProjectDefaultAgent} onClose={() => o.setModal(null)} onSave={o.saveContext} onDelete={() => o.removeProject(project.id)} onDeprecate={() => o.setDeprecated(project.id, true)} />}
-      {o.modal === "project" && <NewProjectModal onClose={() => o.setModal(null)} onCreate={o.createProject} />}
+      {o.modal === "project" && <NewProjectModal onClose={() => o.setModal(null)} onCreate={o.createProject} onOpenImport={clientFeatures().folderImport ? () => o.setModal("importFolder") : undefined} />}
+      {o.modal === "importFolder" && (
+        <ImportFolderModal
+          defaultRoot={typeof window !== "undefined" ? (window as unknown as { __IMPORT_ROOT?: string }).__IMPORT_ROOT ?? "" : ""}
+          onClose={() => o.setModal(null)}
+          onImport={o.importFolderProjects}
+        />
+      )}
       {o.modal === "sessions" && project && (
         <SessionsModal
           project={project}

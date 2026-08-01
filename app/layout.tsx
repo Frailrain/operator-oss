@@ -1,6 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
-import { PUBLIC_BASE_URL } from "@/lib/config";
+import { PUBLIC_BASE_URL, IMPORT_ROOT } from "@/lib/config";
 import { resolveFeatures } from "@/lib/features";
 import { posthogSnippet } from "@/lib/analytics";
 
@@ -36,7 +36,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
         {/* Hand the instance's public origin to client code (Terminal builds its
             ws(s):// URL from it). Empty = same-origin via window.location. */}
         <script
-          dangerouslySetInnerHTML={{ __html: `window.__PUBLIC_BASE_URL=${JSON.stringify(PUBLIC_BASE_URL)};window.__FEATURES=${JSON.stringify(resolveFeatures())};` }}
+          dangerouslySetInnerHTML={{ __html: `window.__PUBLIC_BASE_URL=${JSON.stringify(PUBLIC_BASE_URL)};window.__FEATURES=${JSON.stringify(resolveFeatures())};window.__IMPORT_ROOT=${JSON.stringify(IMPORT_ROOT)};` }}
         />
         {/* PostHog product analytics — loads posthog-js, auto-identifies the
             instance to its control-plane account (if provisioned), and no-ops

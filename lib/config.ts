@@ -22,6 +22,13 @@ export const WORKTREES_DIR =
 export const PROJECTS_DIR = process.env.ORCH_PROJECTS_DIR || path.join(os.homedir(), "projects");
 
 /**
+ * Default parent folder pre-filled into the "Import from folder" scan input
+ * (feature flag ORCH_FEATURE_FOLDER_IMPORT). Empty = the modal starts blank
+ * and the user picks a root. Set to e.g. `~/dev` to skip that first step.
+ */
+export const IMPORT_ROOT = process.env.ORCH_IMPORT_ROOT || "";
+
+/**
  * Path to the user's logged-in `claude` binary (Max subscription). The SDK
  * auto-detects it on PATH, but Next's server may run with a trimmed PATH, so
  * we pin it.
