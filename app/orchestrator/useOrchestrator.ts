@@ -164,7 +164,7 @@ export function useOrchestrator() {
   const tasksLoading = !!project && tasksFor !== project.id;
 
   // ---------- prefs (appearance/settings/layout/view) + persistence ----------
-  const { view, setView, taskView, setTaskView, appearance, setAppearance, settings, setSetting, setSettings, layout, setLayout, hydrated } =
+  const { view, setView, taskView, setTaskView, projectSort, setProjectSort, appearance, setAppearance, settings, setSetting, setSettings, layout, setLayout, hydrated } =
     usePrefs({ selProj, selTask, urlSelRef, setSelProj, setSelTask });
 
   // ---------- project recaps + landing decision ----------
@@ -638,7 +638,7 @@ export function useOrchestrator() {
     projects, activeProjects, deprecatedProjects, selProj, setSelProj, project,
     tasks, realTasks, suggested, selTask, task, messages, running,
     blockedBy, liveAwaiting, needsYouTotal,
-    modal, setModal, editId, setEditId, deleteId, setDeleteId, view, setView, taskView, setTaskView,
+    modal, setModal, editId, setEditId, deleteId, setDeleteId, view, setView, taskView, setTaskView, projectSort, setProjectSort,
     appearance, setAppearance, appearanceOpen, setAppearanceOpen,
     settings, setSetting, appDefaults, setAppDefault, agents, refreshAgents, brokenAgents,
     onboarding, wizardOpen, finishWizard, rerunOnboarding, nudge, setNudge, onMerged, onPrCreated,

@@ -182,6 +182,7 @@ export default function Orchestrator() {
       projects={o.activeProjects} deprecated={o.deprecatedProjects} agents={o.agents.agents} selId={selProj} running={o.running}
       onSelect={o.selectProject} onNew={() => o.setModal("project")} onOpenAppearance={() => o.setAppearanceOpen((t) => !t)}
       onReorder={o.reorderProjects} onRestore={(id) => o.setDeprecated(id, false)}
+      sort={o.projectSort} onSetSort={o.setProjectSort}
       settingsActive={o.view === "settings"} onOpenSettings={() => openSettings()}
     />
   );

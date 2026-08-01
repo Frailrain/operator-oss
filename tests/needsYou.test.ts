@@ -11,6 +11,7 @@ import { describe, it, expect } from "vitest";
 import {
   createProject, createTask, updateTask, getTask, deleteTask, addMessage,
   listProjects, listNeedsYou, countAwaiting, isTaskAwaiting, markTaskViewed,
+  projectAwaitingSince,
 } from "@/lib/store";
 import { getDb, migrate } from "@/lib/db";
 import { subscribeGlobal, publishGlobal, type BusEvent } from "@/lib/events";
@@ -126,6 +127,50 @@ describe("the shared needs-you predicate", () => {
     const user = addMessage(t.id, 1, "user", "reply");
     stampMessageAt(user.id, 2_000_000);
     expect(isTaskAwaiting(t.id)).toBe(false);
+  });
+});
+
+// awaiting_since drives the projects rail's "Needs review" sort. Same
+// NEEDS_YOU predicate + last-agent-activity derivation as the badge/dropdown,
+// so a viewed task drops out of the ordering key just as it drops out of the
+// count. Exposed both on listProjects rows and via projectAwaitingSince() for
+// lifecycle-event payloads.
+describe("projectAwaitingSince (Needs-review sort key)", () => {
+  it("returns the most recent agent activity across a project's awaiting tasks", () => {
+    const project = createProject({ name: "AwaitingSince" });
+    const older = createTask({ project_id: project.id, title: "older" });
+    updateTask(older.id, { status: "in_progress", awaiting_input: 1 });
+    stampMessageAt(addMessage(older.id, 1, "assistant", "old").id, 1_000_000);
+    const newer = createTask({ project_id: project.id, title: "newer" });
+    updateTask(newer.id, { status: "in_progress", awaiting_input: 1 });
+    stampMessageAt(addMessage(newer.id, 1, "assistant", "new").id, 2_000_000);
+
+    expect(projectAwaitingSince(project.id)).toBe(2_000_000);
+    expect(listProjects().find((p) => p.id === project.id)!.awaiting_since).toBe(2_000_000);
+  });
+
+  it("ignores tasks whose only agent activity has been viewed (matches the badge)", () => {
+    const project = createProject({ name: "AwaitingSinceViewed" });
+    const kept = createTask({ project_id: project.id, title: "kept" });
+    updateTask(kept.id, { status: "in_progress", awaiting_input: 1 });
+    stampMessageAt(addMessage(kept.id, 1, "assistant", "hi").id, 1_500_000);
+    const viewed = createTask({ project_id: project.id, title: "viewed" });
+    updateTask(viewed.id, { status: "in_progress", awaiting_input: 1 });
+    // Bigger ts, but read after — the read-tracking clause drops it, so it
+    // must NOT bump awaiting_since.
+    stampMessageAt(addMessage(viewed.id, 1, "assistant", "hi").id, 2_500_000);
+    stampViewed(viewed.id, 2_500_050);
+
+    expect(projectAwaitingSince(project.id)).toBe(1_500_000);
+    expect(listProjects().find((p) => p.id === project.id)!.awaiting_since).toBe(1_500_000);
+  });
+
+  it("is 0 when nothing is awaiting", () => {
+    const project = createProject({ name: "AwaitingSinceEmpty" });
+    const done = createTask({ project_id: project.id, title: "done" });
+    updateTask(done.id, { status: "done" });
+    expect(projectAwaitingSince(project.id)).toBe(0);
+    expect(listProjects().find((p) => p.id === project.id)!.awaiting_since).toBe(0);
   });
 });
 
@@ -256,7 +301,7 @@ describe("mutation routes publish lifecycle events", () => {
     });
     unsub();
 
-    expect(seen).toContainEqual({ type: "task_deleted", projectId: project.id, awaiting_count: 1 });
+    expect(seen).toContainEqual({ type: "task_deleted", projectId: project.id, awaiting_count: 1, awaiting_since: expect.any(Number) });
     expect(rowGoneAtPublish).toEqual([true]); // published after the hard delete
   });
 });
@@ -295,12 +340,15 @@ describe("GET /api/events wire relay", () => {
       expect(await nextData()).toMatchObject({
         type: "task", event: "task_updated", taskId: t.id, projectId: project.id,
         running: true, awaiting_input: true, awaiting_count: 1,
+        // Parked-ask row has one assistant message; its ts rides the payload
+        // so the "Needs review" sort reorders live.
+        awaiting_since: expect.any(Number),
       });
 
       // Deletion: the getTask bail can't apply — the event carries everything.
       deleteTask(t.id);
-      publishGlobal(t.id, { type: "task_deleted", projectId: project.id, awaiting_count: 0 });
-      expect(await nextData()).toEqual({ type: "task_deleted", taskId: t.id, projectId: project.id, awaiting_count: 0 });
+      publishGlobal(t.id, { type: "task_deleted", projectId: project.id, awaiting_count: 0, awaiting_since: 0 });
+      expect(await nextData()).toEqual({ type: "task_deleted", taskId: t.id, projectId: project.id, awaiting_count: 0, awaiting_since: 0 });
     } finally {
       ac.abort();
     }

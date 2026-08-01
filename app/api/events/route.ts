@@ -1,4 +1,4 @@
-import { getTask, countAwaiting, isTaskAwaiting } from "@/lib/store";
+import { getTask, countAwaiting, isTaskAwaiting, projectAwaitingSince } from "@/lib/store";
 import { subscribeGlobal, type BusEvent, type GlobalTaskWireEvent, type GlobalWireEvent } from "@/lib/events";
 import { sseOpened, sseClosed } from "@/lib/idle";
 
@@ -78,7 +78,7 @@ export async function GET(req: Request) {
         // the getTask bail below would otherwise drop it, freezing the
         // project's badge in other tabs until the next SSE reconnect.
         if (ev.type === "task_deleted") {
-          send({ type: "task_deleted", taskId, projectId: ev.projectId, awaiting_count: ev.awaiting_count });
+          send({ type: "task_deleted", taskId, projectId: ev.projectId, awaiting_count: ev.awaiting_count, awaiting_since: ev.awaiting_since });
           return;
         }
         const event = coarse(ev);
@@ -99,6 +99,7 @@ export async function GET(req: Request) {
           awaiting_input: isTaskAwaiting(taskId),
           status: t.status,
           awaiting_count: countAwaiting(t.project_id),
+          awaiting_since: projectAwaitingSince(t.project_id),
         };
         send(payload);
       });

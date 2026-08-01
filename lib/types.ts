@@ -260,6 +260,12 @@ export type GlobalTaskEvent = {
   status: Status;
   /** In-progress tasks awaiting the user across this task's project. */
   awaiting_count: number;
+  /**
+   * Most recent agent-activity timestamp among the project's view-aware
+   * awaiting tasks (0 = none). Rides the same payload as awaiting_count so
+   * the projects rail's "Needs review" sort reorders live.
+   */
+  awaiting_since: number;
 };
 
 // Everything GET /api/events can send. Task lifecycle is the bulk of it;

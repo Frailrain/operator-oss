@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getTask, getProject, updateTask, deleteTask, listMessages, getTaskUsage, getTaskContext, getTaskDeps, setTaskDeps, countAwaiting, isTaskAwaiting } from "@/lib/store";
+import { getTask, getProject, updateTask, deleteTask, listMessages, getTaskUsage, getTaskContext, getTaskDeps, setTaskDeps, countAwaiting, isTaskAwaiting, projectAwaitingSince } from "@/lib/store";
 import { removeWorktree } from "@/lib/git";
 import { removeTaskUploads } from "@/lib/uploads";
 import { abortTurn } from "@/lib/abort";
@@ -81,6 +81,6 @@ export async function DELETE(_req: Request, { params }: { params: Promise<{ id: 
   // awaiting count: the row is gone, so /api/events' usual re-read-the-task
   // enrichment would drop the event and freeze the project's badge in every
   // other tab until the next SSE reconnect.
-  if (task) publishGlobal(id, { type: "task_deleted", projectId: task.project_id, awaiting_count: countAwaiting(task.project_id) });
+  if (task) publishGlobal(id, { type: "task_deleted", projectId: task.project_id, awaiting_count: countAwaiting(task.project_id), awaiting_since: projectAwaitingSince(task.project_id) });
   return NextResponse.json({ ok: true });
 }

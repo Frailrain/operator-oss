@@ -22,6 +22,9 @@ export interface ProjectRow {
   task_count: number;
   last_activity: number;
   awaiting_count: number; // in-progress tasks waiting on the user (across this project)
+  // Most recent agent-activity timestamp among the project's view-aware awaiting
+  // tasks (0 = nothing awaits). Drives the client-side "Needs review" sort.
+  awaiting_since: number;
   cost_usd: number; // cumulative dollar spend across all this project's tasks
 }
 export interface TaskRow {
@@ -231,6 +234,16 @@ export const SEARCH_MIN = 6;
 // How a project's tasks render: the grouped list (middle column + chat), or
 // the full-workspace kanban board. Persisted alongside the other prefs.
 export type TaskView = "list" | "board";
+
+// How the projects rail is ordered. "manual" is the current drag order
+// (server returns rows in position ASC); the other two are pure client-side
+// re-orderings over the same array. Persisted per device in localStorage.
+export type ProjectSort = "manual" | "alpha" | "needs";
+export const PROJECT_SORT_LABELS: Record<ProjectSort, string> = {
+  manual: "Manual",
+  alpha: "A–Z",
+  needs: "Needs review",
+};
 
 // Which surface fills the work area (the right two columns). "workspace" is the
 // normal tasks+session view; "settings" replaces it with the app settings shell;

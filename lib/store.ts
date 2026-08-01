@@ -30,12 +30,19 @@ const NEEDS_YOU =
   `t.suggested = 0 AND t.status = 'in_progress' AND t.awaiting_input = 1
      AND (t.running = 1 OR COALESCE(${LAST_AGENT_ACTIVITY_SUB}, 0) > t.last_viewed_at)`;
 
-export function listProjects(): (Project & { task_count: number; last_activity: number; awaiting_count: number; cost_usd: number })[] {
+export function listProjects(): (Project & { task_count: number; last_activity: number; awaiting_count: number; awaiting_since: number; cost_usd: number })[] {
   return getDb()
     .prepare(
+      // `awaiting_since` is the most recent agent-activity timestamp among the
+      // project's view-aware awaiting tasks (same NEEDS_YOU predicate, same
+      // last_agent_activity derivation as isTaskAwaiting/listNeedsYou). 0 when
+      // nothing is awaiting — the client's "Needs review" sort uses it to order
+      // projects with something waiting; projects without fall back to last_activity.
       `SELECT p.*,
          (SELECT COUNT(*) FROM tasks t WHERE t.project_id = p.id AND t.suggested = 0) AS task_count,
          (SELECT COUNT(*) FROM tasks t WHERE t.project_id = p.id AND ${NEEDS_YOU}) AS awaiting_count,
+         COALESCE((SELECT MAX(COALESCE(${LAST_AGENT_ACTIVITY_SUB}, 0))
+                     FROM tasks t WHERE t.project_id = p.id AND ${NEEDS_YOU}), 0) AS awaiting_since,
          COALESCE((SELECT SUM(u.cost_usd) FROM task_usage u WHERE u.project_id = p.id), 0) AS cost_usd,
          (SELECT MAX(ts) FROM (
             SELECT MAX(updated_at) AS ts FROM tasks WHERE project_id = p.id
@@ -46,7 +53,21 @@ export function listProjects(): (Project & { task_count: number; last_activity: 
           )) AS last_activity
        FROM projects p ORDER BY p.position ASC, p.created_at ASC`
     )
-    .all() as (Project & { task_count: number; last_activity: number; awaiting_count: number; cost_usd: number })[];
+    .all() as (Project & { task_count: number; last_activity: number; awaiting_count: number; awaiting_since: number; cost_usd: number })[];
+}
+
+// One project's most-recent awaiting-activity timestamp (the shared NEEDS_YOU
+// predicate + last-agent-activity derivation, same as listProjects' subquery).
+// Published alongside awaiting_count on lifecycle events so the client's
+// "Needs review" sort reorders live without a project-list refetch.
+export function projectAwaitingSince(projectId: string): number {
+  const row = getDb()
+    .prepare(
+      `SELECT COALESCE(MAX(COALESCE(${LAST_AGENT_ACTIVITY_SUB}, 0)), 0) AS ts
+         FROM tasks t WHERE t.project_id = ? AND ${NEEDS_YOU}`,
+    )
+    .get(projectId) as { ts: number };
+  return row.ts;
 }
 
 export function getProject(id: string): Project | undefined {

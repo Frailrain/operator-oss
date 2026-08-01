@@ -37,7 +37,7 @@ export function useGlobalEvents({ selProjRef, setTaskRunning, setTasks, setProje
     if (ev.type === "task_deleted") {
       setTaskRunning(ev.taskId, false);
       setTasks((prev) => prev.filter((t) => t.id !== ev.taskId));
-      setProjects((prev) => prev.map((p) => (p.id === ev.projectId ? { ...p, awaiting_count: ev.awaiting_count } : p)));
+      setProjects((prev) => prev.map((p) => (p.id === ev.projectId ? { ...p, awaiting_count: ev.awaiting_count, awaiting_since: ev.awaiting_since } : p)));
       return;
     }
     if (ev.type !== "task") return;
@@ -52,8 +52,10 @@ export function useGlobalEvents({ selProjRef, setTaskRunning, setTasks, setProje
       return { ...t, running: ev.running ? 1 : 0, awaiting_input: ev.awaiting_input ? 1 : 0, status };
     }));
     // Project badge + titlebar pill: the event carries the project's fresh
-    // awaiting count, so no /api/projects refetch is needed.
-    setProjects((prev) => prev.map((p) => (p.id === ev.projectId ? { ...p, awaiting_count: ev.awaiting_count } : p)));
+    // awaiting count, so no /api/projects refetch is needed. awaiting_since
+    // rides the same payload so the projects rail's "Needs review" sort
+    // reorders live when a task starts waiting or is viewed.
+    setProjects((prev) => prev.map((p) => (p.id === ev.projectId ? { ...p, awaiting_count: ev.awaiting_count, awaiting_since: ev.awaiting_since } : p)));
     // A suggested task was created (by a turn in that project) — surface it in
     // the Suggested tray right away if that project is on screen.
     if (ev.event === "suggested" && selProjRef.current === ev.projectId) void loadTasks(ev.projectId, false);

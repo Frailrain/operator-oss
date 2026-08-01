@@ -19,7 +19,7 @@ import type { AgentAuthEvent, GlobalTaskEvent, TaskStreamEvent } from "./types";
 // the usual re-read-the-task enrichment (GET /api/events) is impossible.
 export type TaskMutationEvent =
   | { type: "task_updated" }
-  | { type: "task_deleted"; projectId: string; awaiting_count: number };
+  | { type: "task_deleted"; projectId: string; awaiting_count: number; awaiting_since: number };
 
 /** Everything a global listener can see: turn events plus route mutations. */
 export type BusEvent = TaskStreamEvent | TaskMutationEvent;
@@ -37,6 +37,12 @@ export type TaskDeletedWireEvent = {
   projectId: string;
   /** The project's awaiting count recomputed AFTER the row was deleted. */
   awaiting_count: number;
+  /**
+   * Project's most-recent awaiting-activity ts, recomputed after the delete.
+   * 0 when nothing awaits. Rides the same payload as awaiting_count so the
+   * "Needs review" sort reorders live.
+   */
+  awaiting_since: number;
 };
 export type GlobalWireEvent = GlobalTaskWireEvent | TaskDeletedWireEvent | AgentAuthEvent;
 
