@@ -7,6 +7,7 @@ import { isAwaiting, relTime } from "./format";
 import { SEARCH_MIN, type ProjectRow, type TaskRow, type AgentsBundle, type TaskView } from "./types";
 import { agentLabel } from "./agents";
 import { StatusDot, PriPill, SearchBar, AgentBadge } from "./shared";
+import { TaskMenu } from "./TaskMenu";
 
 // The kanban alternative to the grouped task list (layout from the Claude
 // Design "Operator — Board View" study, rendered with the app's own tokens).
@@ -93,10 +94,10 @@ function dayBucket(ts: number): string {
   return "Earlier";
 }
 
-function BoardCard({ task, agents, selected, running, blockedBy, mini, dragging, canDrag, onSelect, onDragStart, onDragOverCard, onDropOnCard, onDragEnd, actions }: {
+function BoardCard({ task, agents, selected, running, blockedBy, mini, dragging, canDrag, onSelect, onContextMenu, onDragStart, onDragOverCard, onDropOnCard, onDragEnd, actions }: {
   task: TaskRow; agents: AgentsBundle; selected: boolean; running: boolean; blockedBy?: string[];
   mini?: boolean; dragging: boolean; canDrag: boolean;
-  onSelect: () => void; onDragStart: () => void; onDragOverCard: (e: React.DragEvent) => void;
+  onSelect: () => void; onContextMenu?: (e: React.MouseEvent) => void; onDragStart: () => void; onDragOverCard: (e: React.DragEvent) => void;
   onDropOnCard: (e: React.DragEvent) => void; onDragEnd: () => void; actions?: ReactNode;
 }) {
   const awaiting = isAwaiting(task);
@@ -114,6 +115,7 @@ function BoardCard({ task, agents, selected, running, blockedBy, mini, dragging,
       className={`bcard ${mini ? "mini" : ""} ${selected ? "sel" : ""} ${awaiting ? "needs" : ""} ${running ? "working" : ""} ${dragging ? "dragging" : ""}`}
       onClick={onSelect}
       onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSelect(); } }}
+      onContextMenu={onContextMenu}
       draggable={canDrag}
       onDragStart={(e) => { onDragStart(); e.dataTransfer.effectAllowed = "move"; }}
       onDragOver={onDragOverCard}
@@ -147,7 +149,7 @@ function BoardCard({ task, agents, selected, running, blockedBy, mini, dragging,
   );
 }
 
-export function TaskBoard({ tasks, suggested, agents, selTaskId, running, blockedBy, canDrag, onSelect, onEditTask, onMove, onStartSuggestion, onAcceptSuggestion, onDismissSuggestion }: {
+export function TaskBoard({ tasks, suggested, agents, selTaskId, running, blockedBy, canDrag, onSelect, onEditTask, onMove, onSetTaskStatus, onDeleteTask, onStartSuggestion, onAcceptSuggestion, onDismissSuggestion }: {
   tasks: TaskRow[]; suggested: TaskRow[]; agents: AgentsBundle; selTaskId: string | null;
   running: Set<string>; blockedBy: Map<string, string[]>;
   // Dragging is disabled while a search filter is active: hidden cards would be
@@ -155,10 +157,15 @@ export function TaskBoard({ tasks, suggested, agents, selTaskId, running, blocke
   canDrag: boolean;
   onSelect: (id: string) => void; onEditTask: (id: string) => void;
   onMove: (id: string, patch: Partial<Pick<TaskRow, "status" | "suggested">>, orderedIds: string[]) => void;
+  // Right-click menu handlers — only wired on real (non-suggested) cards. See
+  // "Suggested cards are inert" note where onContextMenu is (not) passed below.
+  onSetTaskStatus: (id: string, s: Status) => void; onDeleteTask: (id: string) => void;
   onStartSuggestion: (id: string) => void; onAcceptSuggestion: (id: string) => void; onDismissSuggestion: (id: string) => void;
 }) {
   const [dragId, setDragId] = useState<string | null>(null);
   const [over, setOver] = useState<{ col: ColKey; index: number } | null>(null);
+  // Right-click menu state — one card open at a time, pinned at cursor coords.
+  const [ctxMenu, setCtxMenu] = useState<{ taskId: string; at: { x: number; y: number } } | null>(null);
   // Terminal columns past MINI_CAP rows collapse under a veil until expanded.
   const [showAll, setShowAll] = useState<Record<string, boolean>>({});
   const all = [...suggested, ...tasks];
@@ -253,6 +260,10 @@ export function TaskBoard({ tasks, suggested, agents, selTaskId, running, blocke
                       dragging={dragId === t.id}
                       canDrag={canDrag}
                       onSelect={() => (t.suggested ? onEditTask(t.id) : onSelect(t.id))}
+                      // Suggested cards are inert on right-click — the tray row
+                      // already offers Start / Add / Dismiss / Edit and they
+                      // don't carry a meaningful user-settable status.
+                      onContextMenu={t.suggested ? undefined : (e) => { e.preventDefault(); e.stopPropagation(); setCtxMenu({ taskId: t.id, at: { x: e.clientX, y: e.clientY } }); }}
                       onDragStart={() => setDragId(t.id)}
                       onDragOverCard={(e) => { e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = accepts ? "move" : "none"; if (dragId) setOver({ col: key, index: def.mini ? colTasks.length : i }); }}
                       onDropOnCard={(e) => { e.preventDefault(); e.stopPropagation(); drop(key, def.mini ? colTasks.length : i); }}
@@ -282,6 +293,18 @@ export function TaskBoard({ tasks, suggested, agents, selTaskId, running, blocke
           </div>
         );
       })}
+      {ctxMenu && (() => {
+        const t = tasks.find((x) => x.id === ctxMenu.taskId);
+        return t ? (
+          <TaskMenu
+            task={t}
+            at={ctxMenu.at}
+            onClose={() => setCtxMenu(null)}
+            onSetStatus={onSetTaskStatus}
+            onDelete={onDeleteTask}
+          />
+        ) : null;
+      })()}
     </div>
   );
 }
@@ -289,13 +312,13 @@ export function TaskBoard({ tasks, suggested, agents, selTaskId, running, blocke
 // Full-workspace board shell (desktop): owns everything right of the projects
 // sidebar — header with the List/Board toggle, the board, and (via `children`)
 // the slide-over session panel + drawers the composition root mounts on top.
-export function BoardWorkspace({ project, agents, tasks, suggested, selTaskId, running, blockedBy, loading, onSetView, onMoveTask, onSelectTask, onNewTask, onEditContext, onShowSessions, onEditTask, onStartSuggestion, onAcceptSuggestion, onDismissSuggestion, children }: {
+export function BoardWorkspace({ project, agents, tasks, suggested, selTaskId, running, blockedBy, loading, onSetView, onMoveTask, onSelectTask, onNewTask, onEditContext, onShowSessions, onEditTask, onSetTaskStatus, onDeleteTask, onStartSuggestion, onAcceptSuggestion, onDismissSuggestion, children }: {
   project: ProjectRow; agents: AgentsBundle; tasks: TaskRow[]; suggested: TaskRow[]; selTaskId: string | null;
   running: Set<string>; blockedBy: Map<string, string[]>; loading?: boolean;
   onSetView: (v: TaskView) => void;
   onMoveTask: (id: string, patch: Partial<Pick<TaskRow, "status" | "suggested">>, orderedIds: string[]) => void;
   onSelectTask: (id: string) => void; onNewTask: () => void; onEditContext: () => void; onShowSessions: () => void;
-  onEditTask: (id: string) => void;
+  onEditTask: (id: string) => void; onSetTaskStatus: (id: string, s: Status) => void; onDeleteTask: (id: string) => void;
   onStartSuggestion: (id: string) => void; onAcceptSuggestion: (id: string) => void; onDismissSuggestion: (id: string) => void;
   children?: ReactNode;
 }) {
@@ -339,6 +362,7 @@ export function BoardWorkspace({ project, agents, tasks, suggested, selTaskId, r
           tasks={shown} suggested={shownSuggested} agents={agents} selTaskId={selTaskId}
           running={running} blockedBy={blockedBy} canDrag={!q}
           onSelect={onSelectTask} onEditTask={onEditTask} onMove={onMoveTask}
+          onSetTaskStatus={onSetTaskStatus} onDeleteTask={onDeleteTask}
           onStartSuggestion={onStartSuggestion} onAcceptSuggestion={onAcceptSuggestion} onDismissSuggestion={onDismissSuggestion}
         />
       )}

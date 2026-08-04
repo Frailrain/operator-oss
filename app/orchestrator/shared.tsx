@@ -93,37 +93,61 @@ export function ErrNote({ children, onRetry, retryLabel = "Retry", style }: {
 // exactly what happened on mobile, where the trigger lives inside the
 // horizontally-scrolling `.sh-tools` rail (the menu opened ~570px to the right of
 // a 390px-wide screen and was unreachable). The trigger is found as the parent of
-// an in-place marker span, so call sites don't need to pass a ref.
-export function Popover({ children, onClose }: { children: React.ReactNode; onClose: () => void }) {
+// an in-place marker span, so call sites don't need to pass a ref. Pass `at` to
+// pin the menu at absolute viewport coords instead — used by the right-click
+// task context menu, which opens at the cursor rather than an element.
+export function Popover({ children, onClose, at }: { children: React.ReactNode; onClose: () => void; at?: { x: number; y: number } }) {
   const markerRef = useRef<HTMLSpanElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
 
   useLayoutEffect(() => {
-    const anchor = markerRef.current?.parentElement; // the position:relative wrapper ≈ the trigger
     const menu = menuRef.current;
-    if (!anchor || !menu) return;
-    const r = anchor.getBoundingClientRect();
+    if (!menu) return;
     const mw = menu.offsetWidth || 200;
     const mh = menu.offsetHeight || 0;
     const vw = window.innerWidth, vh = window.innerHeight;
+    if (at) {
+      // Cursor-pinned (right-click). Prefer opening down/right of the cursor;
+      // flip to left/up if it'd overflow the viewport, then clamp.
+      let left = at.x;
+      let top = at.y;
+      if (left + mw > vw - 8) left = Math.max(8, at.x - mw);
+      if (top + mh > vh - 8) top = Math.max(8, at.y - mh);
+      setPos({ top, left });
+      return;
+    }
+    const anchor = markerRef.current?.parentElement; // the position:relative wrapper ≈ the trigger
+    if (!anchor) return;
+    const r = anchor.getBoundingClientRect();
     // Right-align under the trigger, then clamp into the viewport (both axes).
     const left = Math.max(8, Math.min(r.right - mw, vw - mw - 8));
     let top = r.bottom + 4;
     if (top + mh > vh - 8) top = Math.max(8, r.top - mh - 4); // flip above if it'd overflow the bottom
     setPos({ top, left });
-  }, []);
+  }, [at]);
 
-  // Close on any outside click (the trigger and menu stopPropagation), and on
-  // scroll of an *ancestor* — a fixed menu doesn't follow a scrolling ancestor, so
-  // dismiss instead. But scrolling inside the menu itself (a long, overflow-scroll
-  // list) must NOT close it, so ignore scroll events originating within the menu.
+  // Close on any outside click (the trigger and menu stopPropagation), Escape,
+  // and on scroll of an *ancestor* — a fixed menu doesn't follow a scrolling
+  // ancestor, so dismiss instead. But scrolling inside the menu itself (a long,
+  // overflow-scroll list) must NOT close it, so ignore scroll events originating
+  // within the menu. Also close on contextmenu outside so a second right-click
+  // elsewhere reopens the menu at the new spot instead of stacking.
   useEffect(() => {
     const close = () => onClose();
     const onScroll = (e: Event) => { if (!menuRef.current?.contains(e.target as Node)) onClose(); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } };
+    const onCtx = (e: Event) => { if (!menuRef.current?.contains(e.target as Node)) onClose(); };
     window.addEventListener("click", close);
     window.addEventListener("scroll", onScroll, true);
-    return () => { window.removeEventListener("click", close); window.removeEventListener("scroll", onScroll, true); };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("contextmenu", onCtx);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("contextmenu", onCtx);
+    };
   }, [onClose]);
 
   return (

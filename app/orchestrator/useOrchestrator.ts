@@ -456,6 +456,24 @@ export function useOrchestrator() {
       setTasks((prev) => prev.map((x) => (x.id === id ? { ...x, status: t.status } : x)));
     }
   };
+  // Task-id-aware status setter (right-click menu, row kebab, board). Same
+  // PATCH + awaiting clear as setStatus, but for any task — including ones
+  // that aren't currently selected. Optimistic. Delegates the done case to
+  // completeTask so both paths share its exact rollback + decAwaiting math.
+  const setStatusForTask = async (id: string, s: Status) => {
+    if (s === "done") return completeTask(id);
+    const t = tasks.find((x) => x.id === id);
+    if (!t || t.status === s) return;
+    const wasAwaiting = isAwaiting(t);
+    setTasks((prev) => prev.map((x) => (x.id === id ? { ...x, status: s, awaiting_input: 0 } : x)));
+    if (wasAwaiting) decAwaiting(t);
+    try {
+      const fresh = await jsend<TaskRow>(`/api/tasks/${id}`, "PATCH", { status: s });
+      setTasks((prev) => prev.map((x) => (x.id === id ? { ...x, ...fresh } : x)));
+    } catch {
+      setTasks((prev) => prev.map((x) => (x.id === id ? { ...x, status: t.status } : x)));
+    }
+  };
   const setPriority = async (p: Priority) => {
     if (!task) return;
     const fresh = await jsend<TaskRow>(`/api/tasks/${task.id}`, "PATCH", { priority: p });
@@ -647,7 +665,7 @@ export function useOrchestrator() {
     servicesOpen, setServicesOpen, servicesMounted, setServicesMounted, servicesHeight, setServicesHeight,
     // actions
     setSelTask, fetchRecap, runTurn, answerQuestion, stopTurn, cancelQueued, resolveConflictsWithAI,
-    selectProject, jumpToNeedsYou, goToTask, clearSession, setStatus, completeTask, setPriority, setModel,
+    selectProject, jumpToNeedsYou, goToTask, clearSession, setStatus, setStatusForTask, completeTask, setPriority, setModel,
     setReasoning, setPermission, createTask, saveTask, removeTask, moveTask, startSuggestion, acceptSuggestion,
     dismissSuggestion, saveContext, createProject, importFolderProjects, reorderProjects, removeProject, setDeprecated,
     resetSettings, setProjectDefaultAgent,
