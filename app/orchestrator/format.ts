@@ -1,6 +1,31 @@
 // Pure formatting + derivation helpers shared across the orchestrator modules.
 import type { AskQuestion, AskAnswers } from "@/lib/types";
-import type { Msg, TaskRow, AgentCapabilities, AgentInfo } from "./types";
+import type { Msg, TaskRow, AgentCapabilities, AgentInfo, ProjectRow, ProjectSort } from "./types";
+
+// Order the projects rail per the chosen mode. Pure and unit-tested — the
+// control itself lives in ProjectsColumn. `manual` preserves the server's
+// position ASC (`.slice()` still, so callers can trust a fresh array); `alpha`
+// case-insensitive by name; `needs` puts projects with something awaiting first,
+// ordered by most recent awaiting activity (awaiting_since DESC), then the rest
+// by last_activity DESC. Stable across ties within each bucket.
+export function sortProjects<T extends Pick<ProjectRow, "name" | "awaiting_since" | "last_activity">>(
+  projects: T[],
+  mode: ProjectSort,
+): T[] {
+  const arr = projects.slice();
+  if (mode === "manual") return arr;
+  if (mode === "alpha") {
+    return arr.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+  }
+  // "needs": awaiting bucket first (awaiting_since > 0), then the rest.
+  return arr.sort((a, b) => {
+    const aAwait = a.awaiting_since > 0 ? 1 : 0;
+    const bAwait = b.awaiting_since > 0 ? 1 : 0;
+    if (aAwait !== bAwait) return bAwait - aAwait;
+    if (aAwait === 1) return b.awaiting_since - a.awaiting_since;
+    return (b.last_activity || 0) - (a.last_activity || 0);
+  });
+}
 
 // Compact token count: 1234 → "1.2k", 1_200_000 → "1.2M".
 export function fmtTokens(n: number): string {

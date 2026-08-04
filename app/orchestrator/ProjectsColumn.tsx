@@ -1,10 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Icon } from "../icons";
-import { fmtCost, relTime } from "./format";
-import { SEARCH_MIN, type AgentInfo, type ProjectRow } from "./types";
-import { SearchBar } from "./shared";
+import { fmtCost, relTime, sortProjects } from "./format";
+import { PROJECT_SORT_LABELS, SEARCH_MIN, type AgentInfo, type ProjectRow, type ProjectSort } from "./types";
+import { Popover, SearchBar } from "./shared";
 
 // Footer line under "Your workspace": the real auth state per connected agent,
 // from GET /api/agents (which reports the EFFECTIVE billing credential — an
@@ -18,8 +18,9 @@ function agentAuthLine(agents: AgentInfo[]): string {
   return parts.length ? parts.join(", ") : "No agent connected";
 }
 
-export function ProjectsColumn({ projects, deprecated, agents, selId, running, width, onSelect, onNew, onOpenAppearance, onReorder, onRestore, onCollapse, settingsActive, onOpenSettings, mobile }: {
+export function ProjectsColumn({ projects, deprecated, agents, selId, running, width, sort, onSetSort, onSelect, onNew, onOpenAppearance, onReorder, onRestore, onCollapse, settingsActive, onOpenSettings, mobile }: {
   projects: ProjectRow[]; deprecated: ProjectRow[]; agents: AgentInfo[]; selId: string | null; running: Set<string>; width: number;
+  sort: ProjectSort; onSetSort: (s: ProjectSort) => void;
   onSelect: (id: string) => void; onNew: () => void; onOpenAppearance: () => void;
   onReorder: (ids: string[]) => void; onRestore: (id: string) => void; onCollapse: () => void;
   settingsActive: boolean; onOpenSettings: () => void; mobile?: boolean;
@@ -28,8 +29,16 @@ export function ProjectsColumn({ projects, deprecated, agents, selId, running, w
   const [overId, setOverId] = useState<string | null>(null);
   const [showDeprecated, setShowDeprecated] = useState(false);
   const [query, setQuery] = useState("");
+  const [sortOpen, setSortOpen] = useState(false);
   const q = query.trim().toLowerCase();
-  const shown = q ? projects.filter((p) => p.name.toLowerCase().includes(q) || (p.sub ?? "").toLowerCase().includes(q)) : projects;
+  // Client-side sort is layered on top of the server's position-ASC list; the
+  // sortProjects helper is pure so it's unit-tested against the same shapes.
+  const ordered = useMemo(() => sortProjects(projects, sort), [projects, sort]);
+  const shown = q ? ordered.filter((p) => p.name.toLowerCase().includes(q) || (p.sub ?? "").toLowerCase().includes(q)) : ordered;
+  // Drag-to-reorder only makes sense in manual mode — any other ordering is a
+  // derived view over the server's position, so a drop would silently no-op.
+  // Disable the draggable attribute AND the drop handlers so nothing wiggles.
+  const canDrag = sort === "manual";
 
   const drop = (targetId: string) => {
     if (dragId && dragId !== targetId) {
@@ -50,6 +59,30 @@ export function ProjectsColumn({ projects, deprecated, agents, selId, running, w
       <div className="col-head">
         <span className="ch-title">Projects</span>
         <span className="spacer" />
+        <span style={{ position: "relative", display: "inline-flex" }}>
+          <button
+            className="icon-btn"
+            title={`Sort: ${PROJECT_SORT_LABELS[sort]}`}
+            onClick={(e) => { e.stopPropagation(); setSortOpen((s) => !s); }}
+          >
+            {Icon.sort()}
+          </button>
+          {sortOpen && (
+            <Popover onClose={() => setSortOpen(false)}>
+              <div className="pop-sec">Sort by</div>
+              {(["manual", "alpha", "needs"] as ProjectSort[]).map((m) => (
+                <div
+                  key={m}
+                  className="pop-item"
+                  onClick={() => { onSetSort(m); setSortOpen(false); }}
+                >
+                  {PROJECT_SORT_LABELS[m]}
+                  {sort === m && <span className="pi-check">{Icon.check()}</span>}
+                </div>
+              ))}
+            </Popover>
+          )}
+        </span>
         <button className="icon-btn" title="Appearance" onClick={onOpenAppearance}>{Icon.sliders()}</button>
         <button className="icon-btn" title="New project" onClick={onNew}>{Icon.plus()}</button>
         {!mobile && <button className="icon-btn" title="Hide projects panel" onClick={onCollapse}>{Icon.chevRight({ style: { transform: "rotate(180deg)" } })}</button>}
@@ -62,12 +95,12 @@ export function ProjectsColumn({ projects, deprecated, agents, selId, running, w
               key={p.id}
               className={`proj ${p.id === selId ? "sel" : ""} ${dragId === p.id ? "dragging" : ""} ${overId === p.id && dragId && dragId !== p.id ? "drag-over" : ""}`}
               onClick={() => onSelect(p.id)}
-              draggable
-              onDragStart={(e) => { setDragId(p.id); e.dataTransfer.effectAllowed = "move"; }}
-              onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; if (dragId) setOverId(p.id); }}
-              onDrop={(e) => { e.preventDefault(); drop(p.id); }}
-              onDragEnd={() => { setDragId(null); setOverId(null); }}
-              title="Drag to reorder"
+              draggable={canDrag}
+              onDragStart={canDrag ? (e) => { setDragId(p.id); e.dataTransfer.effectAllowed = "move"; } : undefined}
+              onDragOver={canDrag ? (e) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; if (dragId) setOverId(p.id); } : undefined}
+              onDrop={canDrag ? (e) => { e.preventDefault(); drop(p.id); } : undefined}
+              onDragEnd={canDrag ? () => { setDragId(null); setOverId(null); } : undefined}
+              title={canDrag ? "Drag to reorder" : undefined}
             >
               <div className="pic" style={{ background: p.color }}>
                 {p.name[0]}

@@ -55,10 +55,10 @@ describe("event bus global channel", () => {
     ];
     try {
       publishGlobal("t", { type: "task_updated" });
-      publishGlobal("t", { type: "task_deleted", projectId: "p", awaiting_count: 2 });
+      publishGlobal("t", { type: "task_deleted", projectId: "p", awaiting_count: 2, awaiting_since: 111 });
       expect(globalSeen).toEqual([
         { type: "task_updated" },
-        { type: "task_deleted", projectId: "p", awaiting_count: 2 },
+        { type: "task_deleted", projectId: "p", awaiting_count: 2, awaiting_since: 111 },
       ]);
       // Mutation facts are not transcript detail — the /messages stream never sees them.
       expect(taskSeen).toEqual([]);

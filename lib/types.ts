@@ -56,6 +56,7 @@ export interface Task {
   started: number; // 1 once the initial prompt has been sent
   running: number; // 1 while a Claude turn is actively streaming
   awaiting_input: number; // 1 when it's your turn: Claude's turn ended mid-task, or it's parked on an AskUserQuestion
+  last_viewed_at: number; // when the transcript was last read (see POST /api/tasks/[id]/view); 0 = never viewed
   created_at: number;
   updated_at: number;
 }
@@ -259,6 +260,12 @@ export type GlobalTaskEvent = {
   status: Status;
   /** In-progress tasks awaiting the user across this task's project. */
   awaiting_count: number;
+  /**
+   * Most recent agent-activity timestamp among the project's view-aware
+   * awaiting tasks (0 = none). Rides the same payload as awaiting_count so
+   * the projects rail's "Needs review" sort reorders live.
+   */
+  awaiting_since: number;
 };
 
 // Everything GET /api/events can send. Task lifecycle is the bulk of it;
