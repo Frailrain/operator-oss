@@ -236,13 +236,16 @@ export const SEARCH_MIN = 6;
 export type TaskView = "list" | "board";
 
 // How the projects rail is ordered. "manual" is the current drag order
-// (server returns rows in position ASC); the other two are pure client-side
-// re-orderings over the same array. Persisted per device in localStorage.
-export type ProjectSort = "manual" | "alpha" | "needs";
+// (server returns rows in position ASC); the others are pure client-side
+// re-orderings over the same array. "activity" additionally groups the list
+// under recency section headers rendered by ProjectsColumn. Persisted per
+// device in localStorage.
+export type ProjectSort = "manual" | "alpha" | "needs" | "activity";
 export const PROJECT_SORT_LABELS: Record<ProjectSort, string> = {
   manual: "Manual",
   alpha: "A–Z",
   needs: "Needs review",
+  activity: "By activity",
 };
 
 // Which surface fills the work area (the right two columns). "workspace" is the

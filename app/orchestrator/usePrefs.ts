@@ -46,7 +46,7 @@ export function usePrefs({ selProj, selTask, urlSelRef, setSelProj, setSelTask }
     if (p.settings) setSettings({ ...DEFAULT_SETTINGS, ...p.settings });
     if (p.layout) setLayout({ ...DEFAULT_LAYOUT, ...p.layout });
     if (p.taskView === "board") setTaskView("board");
-    if (p.projectSort === "alpha" || p.projectSort === "needs") setProjectSort(p.projectSort);
+    if (p.projectSort === "alpha" || p.projectSort === "needs" || p.projectSort === "activity") setProjectSort(p.projectSort);
     const urlView = urlSelRef.current?.view;
     if (urlView === "settings" || urlView === "insights") setView(urlView);
     setHydrated(true);

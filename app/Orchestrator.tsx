@@ -180,7 +180,7 @@ export default function Orchestrator() {
       mobile={isMobile}
       width={layout.projW} onCollapse={() => o.setLayout((l) => ({ ...l, projCollapsed: true }))}
       projects={o.activeProjects} deprecated={o.deprecatedProjects} agents={o.agents.agents} selId={selProj} running={o.running}
-      onSelect={o.selectProject} onNew={() => o.setModal("project")} onOpenAppearance={() => o.setAppearanceOpen((t) => !t)}
+      onSelect={o.selectProject} onNew={() => o.setModal("project")}
       onReorder={o.reorderProjects} onRestore={(id) => o.setDeprecated(id, false)}
       sort={o.projectSort} onSetSort={o.setProjectSort}
       settingsActive={o.view === "settings"} onOpenSettings={() => openSettings()}
@@ -451,13 +451,6 @@ export default function Orchestrator() {
             <button className="tb-btn" onClick={() => o.setAppearanceOpen((t) => !t)} title="Appearance">{Icon.sliders()} Appearance</button>
           </div>
 
-          <button
-            className={`tb-icon${o.view === "insights" ? " on" : ""}`}
-            title="Insights — spend, tokens, tasks shipped, code merged" aria-label="Insights"
-            onClick={() => o.setView(o.view === "insights" ? "workspace" : "insights")}
-          >
-            {Icon.chart()}
-          </button>
           <button className="tb-icon" title={isDark ? "Switch to light theme" : "Switch to dark theme"} aria-label="Toggle theme" onClick={() => o.setAppearance("theme", isDark ? "light" : "dark")}>
             {isDark ? Icon.sun() : Icon.moon()}
           </button>
