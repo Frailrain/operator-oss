@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Priority, Status } from "@/lib/types";
 import { Icon, AgentMark } from "../icons";
@@ -101,7 +101,9 @@ export function Popover({ children, onClose, at }: { children: React.ReactNode; 
   const menuRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
 
-  useLayoutEffect(() => {
+  // Position from the CURRENT menu dimensions. Wrapped in a callback so both the
+  // initial layout pass and the ResizeObserver below can call it.
+  const reposition = useCallback(() => {
     const menu = menuRef.current;
     if (!menu) return;
     const mw = menu.offsetWidth || 200;
@@ -126,6 +128,21 @@ export function Popover({ children, onClose, at }: { children: React.ReactNode; 
     if (top + mh > vh - 8) top = Math.max(8, r.top - mh - 4); // flip above if it'd overflow the bottom
     setPos({ top, left });
   }, [at]);
+
+  useLayoutEffect(() => { reposition(); }, [reposition]);
+
+  // Re-measure whenever the menu itself resizes. The model picker's item list is
+  // populated from /api/agents, so it can grow from a single "Default" row to
+  // ~15 items after mount — without this, the position chosen from the tiny
+  // initial height leaves later-added items (like Fable, at the top of the
+  // "Latest" group) clipped off the viewport bottom with no way to reach them.
+  useEffect(() => {
+    const menu = menuRef.current;
+    if (!menu || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => reposition());
+    ro.observe(menu);
+    return () => ro.disconnect();
+  }, [reposition]);
 
   // Close on any outside click (the trigger and menu stopPropagation), Escape,
   // and on scroll of an *ancestor* — a fixed menu doesn't follow a scrolling
