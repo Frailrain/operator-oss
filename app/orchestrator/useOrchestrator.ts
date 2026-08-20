@@ -175,6 +175,16 @@ export function useOrchestrator() {
     jget<Record<string, string>>("/api/settings").then(setAppDefaults).catch(() => {});
   }, []);
 
+  // Kick the auto-prune sweep on load, then every 24 h. Cheap no-op server-side
+  // when the setting is disabled — the sweep endpoint decides — so this is
+  // fire-and-forget from the client. Mirrors the recaps sweep pattern.
+  useEffect(() => {
+    const sweep = () => { void fetch("/api/maintenance/auto-prune/sweep", { method: "POST" }).catch(() => {}); };
+    sweep();
+    const t = setInterval(sweep, 24 * 60 * 60 * 1000);
+    return () => clearInterval(t);
+  }, []);
+
   // Onboarding: a fresh instance opens the wizard automatically; an already
   // set-up one (onboarding_complete) never sees it unless re-run from Settings.
   useEffect(() => {
@@ -639,7 +649,7 @@ export function useOrchestrator() {
   // (agent-scoped and legacy) plus the reset of client-only settings.
   const resetSettings = () => {
     setSettings(DEFAULT_SETTINGS);
-    for (const key of Object.keys(appDefaults)) if (key.startsWith("default_") || key === "utility_agent") void setAppDefault(key, null);
+    for (const key of Object.keys(appDefaults)) if (key.startsWith("default_") || key === "utility_agent" || key.startsWith("auto_prune_")) void setAppDefault(key, null);
   };
 
   // Set a project's default agent for new tasks (persisted; existing tasks keep

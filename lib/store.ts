@@ -482,6 +482,40 @@ export function listPrunableWorktrees(): PrunableWorktree[] {
     .all() as PrunableWorktree[];
 }
 
+// Every task that still holds a worktree on record, joined with its project's
+// repo details — the raw pool the auto-prune sweep filters against (worktrees
+// on disk, project idle >= N days, safe to remove). Broader than the merged-only
+// list above: auto-prune targets stale project artifacts, not merge state.
+export interface WorktreeTaskRow {
+  id: string;
+  title: string;
+  project_id: string;
+  project_name: string;
+  repo_path: string;
+  base_branch: string;
+  worktree_path: string;
+  work_branch: string;
+}
+export function listTasksWithWorktrees(): WorktreeTaskRow[] {
+  return getDb()
+    .prepare(
+      `SELECT t.id, t.title, t.project_id, p.name AS project_name, p.repo_path,
+              p.branch AS base_branch, t.worktree_path, t.work_branch
+         FROM tasks t JOIN projects p ON p.id = t.project_id
+        WHERE t.worktree_path != ''`
+    )
+    .all() as WorktreeTaskRow[];
+}
+
+// Clear a task's worktree pointer WITHOUT bumping updated_at. Used by the
+// background auto-prune sweep: a disk-cleanup job isn't user activity, and
+// bumping the timestamp would falsely refresh projectLastActivity — the very
+// signal auto-prune eligibility keys on. (Manual prune goes through updateTask
+// on purpose: the user is in the app touching the project, so a bump is honest.)
+export function clearTaskWorktreePath(id: string): void {
+  getDb().prepare("UPDATE tasks SET worktree_path = '' WHERE id = ?").run(id);
+}
+
 // ---------- settings (app-level key/value, readable server-side) ----------
 
 export function getSetting(key: string): string | null {

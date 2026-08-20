@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../icons";
 import { jget, jsend } from "./api";
 import { LoadNote, ErrNote } from "./shared";
@@ -28,6 +28,35 @@ interface PruneResult {
   reclaimedBytes: number;
 }
 
+interface AutoPruneCandidate {
+  taskId: string;
+  title: string;
+  projectId: string;
+  projectName: string;
+  workBranch: string;
+  worktreePath: string;
+  sizeBytes: number;
+  projectLastActivity: number;
+  daysIdle: number;
+}
+interface AutoPruneSkip { taskId: string; title: string; projectName: string; reason: string }
+interface AutoPruneList {
+  enabled: boolean;
+  days: number;
+  candidates: AutoPruneCandidate[];
+  skipped: AutoPruneSkip[];
+  totalBytes: number;
+}
+interface AutoPruneResult {
+  pruned: { taskId: string; title: string; projectName: string; bytes: number }[];
+  skipped: AutoPruneSkip[];
+  reclaimedBytes: number;
+  days: number;
+}
+
+const AUTO_PRUNE_DEFAULT_DAYS = 30;
+const AUTO_PRUNE_DEFAULT_ENABLED = true;
+
 const DAY = 86_400_000;
 const mergedDaysAgo = (mergedAt: number) => Math.floor((Date.now() - mergedAt) / DAY);
 const mergedLabel = (mergedAt: number) => {
@@ -41,7 +70,10 @@ const mergedLabel = (mergedAt: number) => {
 // dir. This lists those candidates with the disk each would reclaim, and prunes
 // the selected ones — keeping their branches by default (the branch is the diff
 // base for reopening the task; only an explicit opt-in deletes it).
-export function WorktreePrune() {
+export function WorktreePrune({ appDefaults, setAppDefault }: {
+  appDefaults: Record<string, string>;
+  setAppDefault: (key: string, value: string | null) => void;
+}) {
   const [list, setList] = useState<PruneList | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -216,16 +248,185 @@ export function WorktreePrune() {
         )}
       </div>
 
-      {/* Future opt-in — the automated path isn't built yet, so it's shown disabled
-          to reserve the slot without implying it works. */}
-      <div className="field">
-        <div className="lab">{Icon.clock()} Auto-prune</div>
-        <label className="hlp" style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 0, opacity: 0.6 }}>
-          <input type="checkbox" disabled />
-          Automatically prune worktrees merged more than 30 days ago <span className="opt">— coming soon</span>
-        </label>
-      </div>
+      <AutoPruneSection appDefaults={appDefaults} setAppDefault={setAppDefault} onExecuted={refresh} />
     </>
+  );
+}
+
+// The scheduled auto-prune section. On by default at 30 days: a project that
+// hasn't seen work in that long has its stale task worktrees swept (keeping
+// each branch — auto-prune never touches the diff base). "Prune now" runs the
+// same sweep on demand with a dry-run + confirm.
+function AutoPruneSection({ appDefaults, setAppDefault, onExecuted }: {
+  appDefaults: Record<string, string>;
+  setAppDefault: (key: string, value: string | null) => void;
+  onExecuted: () => void;
+}) {
+  const enabled = appDefaults.auto_prune_enabled == null
+    ? AUTO_PRUNE_DEFAULT_ENABLED
+    : appDefaults.auto_prune_enabled === "1";
+  const persistedDays = (() => {
+    const raw = appDefaults.auto_prune_days;
+    const n = raw == null ? NaN : parseInt(raw, 10);
+    return Number.isFinite(n) && n >= 1 ? n : AUTO_PRUNE_DEFAULT_DAYS;
+  })();
+  // Local input state so a half-typed value never fires a network round-trip
+  // per keystroke. Committed on blur / after the input settles.
+  const [daysInput, setDaysInput] = useState<number>(persistedDays);
+  useEffect(() => { setDaysInput(persistedDays); }, [persistedDays]);
+
+  const [list, setList] = useState<AutoPruneList | null>(null);
+  const [listErr, setListErr] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<AutoPruneResult | null>(null);
+  const previewDebounce = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const fetchPreview = useCallback((days: number) => {
+    setListErr(null);
+    jget<AutoPruneList>(`/api/maintenance/auto-prune?days=${days}`)
+      .then((d) => { setList(d); setConfirming(false); })
+      .catch((e) => setListErr(e instanceof Error ? e.message : String(e)));
+  }, []);
+  useEffect(() => { fetchPreview(persistedDays); }, [fetchPreview, persistedDays]);
+
+  // Persist the days setting after the value settles (debounced) — matches how
+  // the /clear thresholds commit on blur without spamming the settings API.
+  useEffect(() => {
+    if (daysInput === persistedDays) return;
+    if (previewDebounce.current) clearTimeout(previewDebounce.current);
+    previewDebounce.current = setTimeout(() => {
+      const clamped = Math.max(1, Math.floor(daysInput || AUTO_PRUNE_DEFAULT_DAYS));
+      setAppDefault("auto_prune_days", clamped === AUTO_PRUNE_DEFAULT_DAYS ? null : String(clamped));
+    }, 500);
+    return () => { if (previewDebounce.current) clearTimeout(previewDebounce.current); };
+  }, [daysInput, persistedDays, setAppDefault]);
+
+  const toggle = (next: boolean) => {
+    // Store "0" only when the user turns it off — "1" (the default) is left
+    // as null so a Reset restores the built-in default cleanly.
+    setAppDefault("auto_prune_enabled", next ? null : "0");
+  };
+
+  async function pruneNow() {
+    if (!list || list.candidates.length === 0) return;
+    if (!confirming) { setConfirming(true); return; }
+    setBusy(true);
+    setListErr(null);
+    try {
+      const res = await jsend<AutoPruneResult>(`/api/maintenance/auto-prune?days=${persistedDays}`, "POST");
+      setResult(res);
+      setConfirming(false);
+      // Refresh both sides — the merged-prune list above may lose entries too
+      // if some auto-pruned tasks also happened to be merged.
+      fetchPreview(persistedDays);
+      onExecuted();
+    } catch (e) {
+      setListErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const shownCandidates = list?.candidates ?? [];
+  const shownBytes = list?.totalBytes ?? 0;
+
+  return (
+    <div className="field">
+      <div className="lab">{Icon.clock()} Auto-prune</div>
+      <div className="hlp" style={{ marginTop: 0, marginBottom: 12 }}>
+        Cleans up disk on projects you haven&apos;t touched in a while. When a project has had no activity for the
+        threshold below, its task worktrees are removed to reclaim space. <strong>Branches are kept</strong> and
+        no DB rows are deleted — transcripts, insights, and diffs against the base branch all survive. Tasks with
+        uncommitted edits or un-merged commits are skipped.
+      </div>
+
+      <label className="hlp" style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 0, marginBottom: 12 }}>
+        <input type="checkbox" checked={enabled} onChange={(e) => toggle(e.target.checked)} />
+        Automatically prune worktrees on projects idle for more than
+        <input
+          type="number"
+          min={1}
+          value={daysInput}
+          onChange={(e) => setDaysInput(Math.max(1, Math.round(Number(e.target.value) || 0)))}
+          onBlur={(e) => {
+            const n = Math.max(1, Math.floor(Number(e.target.value) || AUTO_PRUNE_DEFAULT_DAYS));
+            setDaysInput(n);
+            setAppDefault("auto_prune_days", n === AUTO_PRUNE_DEFAULT_DAYS ? null : String(n));
+          }}
+          style={{ width: 64 }}
+          disabled={!enabled}
+        />
+        days
+      </label>
+
+      {listErr && <ErrNote style={{ marginBottom: 10 }} onRetry={() => fetchPreview(persistedDays)}>{listErr}</ErrNote>}
+      {result && (
+        <div className="hlp" style={{ marginBottom: 10 }}>
+          {Icon.check()} Pruned {result.pruned.length} worktree{result.pruned.length === 1 ? "" : "s"}, reclaimed{" "}
+          <strong>{fmtBytes(result.reclaimedBytes)}</strong>
+          {result.skipped.length > 0 && ` · skipped ${result.skipped.length}`}
+        </div>
+      )}
+
+      {list == null && !listErr ? (
+        <LoadNote style={{ padding: 0 }}>Scanning idle projects…</LoadNote>
+      ) : list == null ? null : shownCandidates.length === 0 ? (
+        <div className="hlp" style={{ marginTop: 0 }}>
+          No idle-project worktrees eligible at {persistedDays} days — nothing to reclaim right now.
+        </div>
+      ) : (
+        <>
+          <div style={{ border: "1px solid var(--line, #2a2a2a)", borderRadius: 8, overflow: "hidden" }}>
+            <div className="prune-row" style={rowStyle(true)}>
+              <span style={{ flex: 1, fontWeight: 600 }}>
+                {shownCandidates.length} worktree{shownCandidates.length === 1 ? "" : "s"} on idle projects
+              </span>
+              <span className="hlp" style={{ margin: 0 }}>{fmtBytes(shownBytes)} total</span>
+            </div>
+            {shownCandidates.map((c) => (
+              <div key={c.taskId} className="prune-row" style={rowStyle(false)} title={c.workBranch}>
+                <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  <span style={{ opacity: 0.6 }}>{c.projectName} · </span>
+                  {c.title || "(untitled)"}
+                </span>
+                <span className="hlp" style={{ margin: 0, whiteSpace: "nowrap" }}>
+                  {c.projectLastActivity === 0 ? "no activity on record" : `idle ${c.daysIdle} day${c.daysIdle === 1 ? "" : "s"}`}
+                </span>
+                <span style={{ whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums", width: 72, textAlign: "right" }}>
+                  {fmtBytes(c.sizeBytes)}
+                </span>
+              </div>
+            ))}
+          </div>
+
+          {list.skipped.length > 0 && (
+            <div className="hlp" style={{ marginTop: 8 }}>
+              {list.skipped.length} skipped: {list.skipped.slice(0, 4).map((s) => `${s.projectName}/${s.title || "(untitled)"} — ${s.reason}`).join("; ")}
+              {list.skipped.length > 4 ? "; …" : ""}
+            </div>
+          )}
+
+          <div style={{ display: "flex", alignItems: "center", gap: 12, marginTop: 12 }}>
+            <button
+              className={`btn ${confirming ? "btn-danger" : "btn-line"}`}
+              onClick={pruneNow}
+              disabled={busy || shownCandidates.length === 0}
+            >
+              {Icon.clock()}{" "}
+              {busy
+                ? "Pruning…"
+                : confirming
+                  ? `Confirm — prune ${shownCandidates.length} & reclaim ${fmtBytes(shownBytes)}`
+                  : `Prune now · ${fmtBytes(shownBytes)}`}
+            </button>
+            {confirming && !busy && (
+              <button className="btn btn-ghost btn-sm" onClick={() => setConfirming(false)}>Cancel</button>
+            )}
+          </div>
+        </>
+      )}
+    </div>
   );
 }
 

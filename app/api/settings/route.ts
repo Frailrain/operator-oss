@@ -10,7 +10,9 @@ export const dynamic = "force-dynamic";
 // back-compat. `default_agent` is the app-wide default agent for new tasks;
 // `utility_agent` is the agent that runs project-scoped internal one-shots
 // (recaps, context drafts — see lib/agents/oneshots.ts), default "claude".
-const ALLOWED = /^(default_agent|utility_agent|default_reasoning(:[a-z0-9_-]+)?|default_permission_mode(:[a-z0-9_-]+)?)$/;
+// `auto_prune_enabled` ("1"/"0") + `auto_prune_days` toggle and configure the
+// background disk-cleanup sweep (see lib/autoPrune.ts).
+const ALLOWED = /^(default_agent|utility_agent|default_reasoning(:[a-z0-9_-]+)?|default_permission_mode(:[a-z0-9_-]+)?|auto_prune_enabled|auto_prune_days)$/;
 
 export async function GET() {
   return NextResponse.json(getSettings());
