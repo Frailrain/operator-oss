@@ -60,6 +60,6 @@ describe("claude model list", () => {
   it("sizes the context gauge per selected variant, not per family", () => {
     expect(contextWindowOf("opus", claude)).toBe(200_000);
     expect(contextWindowOf("opus[1m]", claude)).toBe(1_000_000);
-    expect(contextWindowOf("fable", claude)).toBe(1_000_000);
+    expect(contextWindowOf("claude-fable-5", claude)).toBe(1_000_000);
   });
 });

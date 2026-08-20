@@ -381,6 +381,13 @@ export function migrate(db: Database.Database) {
     db.exec("UPDATE task_usage SET agent = COALESCE((SELECT t.agent FROM tasks t WHERE t.id = task_usage.task_id), 'claude') WHERE agent = ''");
   }
 
+  // Rewrite tasks that picked the bare "fable" alias (the initial spelling in
+  // CLAUDE_CAPABILITIES) to the full model id. The alias isn't recognised by
+  // every CLI/account combination — the turn dies with "There's an issue with
+  // the selected model (fable): It may not exist or you may not have access to
+  // it." — but claude-fable-5 (the actual 1M-native id it resolved to) is.
+  db.exec("UPDATE tasks SET model = 'claude-fable-5' WHERE model = 'fable'");
+
   // Backfill the sessions table from existing message history (one row per
   // task generation). Idempotent via UNIQUE(task_id, generation) + OR IGNORE,
   // so it only ever fills gaps for sessions that predate the sessions table.

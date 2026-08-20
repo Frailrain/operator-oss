@@ -41,7 +41,7 @@ export interface Task {
   status: Status;
   suggested: number; // 1 = Claude-proposed, idle in the suggested tray
   agent: string; // agent driver this task's sessions run under (default "claude"; see lib/agents/)
-  model: string | null; // chosen model alias ("fable"|"opus"|"sonnet"|"haiku"); null = inherit default
+  model: string | null; // chosen model — alias ("opus"|"sonnet"|"haiku") or a full id like "claude-fable-5"; null = inherit default
   resolved_model: string | null; // model the SDK actually ran last turn (for the badge)
   reasoning: string | null; // thinking preset ("off"|"think"|"think_hard"|"ultrathink"); null = inherit default
   permission_mode: string | null; // run permission ("acceptEdits"|"plan"); null = bypassPermissions (default)
