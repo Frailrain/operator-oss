@@ -18,10 +18,10 @@ function agentAuthLine(agents: AgentInfo[]): string {
   return parts.length ? parts.join(", ") : "No agent connected";
 }
 
-export function ProjectsColumn({ projects, deprecated, agents, selId, running, width, sort, onSetSort, onSelect, onNew, onReorder, onRestore, onCollapse, settingsActive, onOpenSettings, mobile }: {
+export function ProjectsColumn({ projects, deprecated, agents, selId, running, width, sort, onSetSort, onSelect, onEdit, onNew, onReorder, onRestore, onCollapse, settingsActive, onOpenSettings, mobile }: {
   projects: ProjectRow[]; deprecated: ProjectRow[]; agents: AgentInfo[]; selId: string | null; running: Set<string>; width: number;
   sort: ProjectSort; onSetSort: (s: ProjectSort) => void;
-  onSelect: (id: string) => void; onNew: () => void;
+  onSelect: (id: string) => void; onEdit: (id: string) => void; onNew: () => void;
   onReorder: (ids: string[]) => void; onRestore: (id: string) => void; onCollapse: () => void;
   settingsActive: boolean; onOpenSettings: () => void; mobile?: boolean;
 }) {
@@ -65,6 +65,7 @@ export function ProjectsColumn({ projects, deprecated, agents, selId, running, w
       key={p.id}
       className={`proj ${p.id === selId ? "sel" : ""} ${dragId === p.id ? "dragging" : ""} ${overId === p.id && dragId && dragId !== p.id ? "drag-over" : ""}`}
       onClick={() => onSelect(p.id)}
+      onContextMenu={(e) => { e.preventDefault(); onEdit(p.id); }}
       draggable={canDrag}
       onDragStart={canDrag ? (e) => { setDragId(p.id); e.dataTransfer.effectAllowed = "move"; } : undefined}
       onDragOver={canDrag ? (e) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; if (dragId) setOverId(p.id); } : undefined}

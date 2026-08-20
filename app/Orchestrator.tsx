@@ -180,7 +180,7 @@ export default function Orchestrator() {
       mobile={isMobile}
       width={layout.projW} onCollapse={() => o.setLayout((l) => ({ ...l, projCollapsed: true }))}
       projects={o.activeProjects} deprecated={o.deprecatedProjects} agents={o.agents.agents} selId={selProj} running={o.running}
-      onSelect={o.selectProject} onNew={() => o.setModal("project")}
+      onSelect={o.selectProject} onEdit={(id) => { o.selectProject(id); o.setModal("context"); }} onNew={() => o.setModal("project")}
       onReorder={o.reorderProjects} onRestore={(id) => o.setDeprecated(id, false)}
       sort={o.projectSort} onSetSort={o.setProjectSort}
       settingsActive={o.view === "settings"} onOpenSettings={() => openSettings()}
