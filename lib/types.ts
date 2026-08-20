@@ -8,6 +8,13 @@ export interface Project {
   icon: string;
   sub: string; // short tagline, e.g. "notes app"
   color: string; // accent color for the project glyph
+  // Avatar rendered wherever the project chip appears (rail, headers, palette).
+  // 'letter' = first letter of name on the accent color (default).
+  // 'icon'   = curated glyph key (see PROJECT_ICONS) rendered in the accent color.
+  // 'image'  = uploaded file, filename in avatar_value, served from the project's
+  //            avatar dir (DB_DIR/project-avatars/<id>/).
+  avatar_kind: "letter" | "icon" | "image";
+  avatar_value: string;
   context: string; // "what we're building" — description, stack & conventions (single field)
   building: string; // legacy — kept for back-compat, folded into context
   conventions: string; // legacy — kept for back-compat, folded into context

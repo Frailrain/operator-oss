@@ -7,11 +7,164 @@ import { jget, jsend } from "./api";
 import { relTime, duration } from "./format";
 import { SLABEL, type ProjectRow, type ProjectSession, type TaskRow, type AgentsBundle } from "./types";
 import { agentLabel, defaultAgentFor, findAgent } from "./agents";
-import { StatusDot, Skel, ErrNote } from "./shared";
+import { StatusDot, Skel, ErrNote, ProjectAvatar, PROJECT_ICON_LIST, PROJECT_ICON_RENDER } from "./shared";
 import { Modal, BrowseDirButton, PrioritySeg, DepPicker } from "./Modal";
 import { GitHubClonePicker } from "./github";
 import { Markdown } from "../Markdown";
 import { clientFeatures } from "@/lib/features";
+
+// Curated color palette for the accent chip. Kept here (rather than as an env
+// var) because the fixed set is a design choice — six warm/muted hues chosen so
+// every project in the rail has a distinct-but-tonal identity. In lockstep with
+// the palette in NewProjectModal below; add a color in one place, add it in the
+// other, so a project's chosen color always survives an edit round-trip.
+const PROJECT_COLORS = ["#C2603C", "#3E7CA8", "#6B6F8C", "#5C8C5A", "#9A6E14", "#9E5BA0"];
+
+type AvatarDraft = { kind: "letter" | "icon" | "image"; value: string };
+
+/**
+ * The avatar picker (letter | icon | image) shared by New and Edit project
+ * modals. Owns its own upload lifecycle: on "image" mode + Choose file, POSTs
+ * to /api/projects/<id>/avatar and reports the returned filename back through
+ * onChange. In "new project" mode (no id) it defers upload to the parent —
+ * `onUpload` is null and the image tab is disabled with an explanatory hint.
+ * The three modes agree with the server's avatar_kind whitelist (see
+ * lib/projectIcons.ts + PATCH validation).
+ */
+export function AvatarPicker({ projectId, name, color, avatar, onChange }: {
+  projectId?: string | null; name: string; color: string; avatar: AvatarDraft;
+  onChange: (a: AvatarDraft) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const upload = async (f: File) => {
+    if (!projectId) return; // guarded by disabled tab; belt+braces
+    setBusy(true);
+    setErr(null);
+    try {
+      const fd = new FormData();
+      fd.append("file", f);
+      const r = await fetch(`/api/projects/${projectId}/avatar`, { method: "POST", body: fd });
+      if (!r.ok) {
+        const j = await r.json().catch(() => ({}));
+        throw new Error(j?.error || `Upload failed (${r.status})`);
+      }
+      const j = (await r.json()) as { name: string };
+      onChange({ kind: "image", value: j.name });
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const clearImage = async () => {
+    if (!projectId) { onChange({ kind: "letter", value: "" }); return; }
+    setBusy(true);
+    setErr(null);
+    try {
+      await fetch(`/api/projects/${projectId}/avatar`, { method: "DELETE" });
+      onChange({ kind: "letter", value: "" });
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // Big preview reflecting the current draft. Uses the same ProjectAvatar
+  // renderer as the rail so the sample IS the shipping look.
+  const previewProject = {
+    id: projectId ?? "preview",
+    name: name || "?",
+    avatar_kind: avatar.kind,
+    avatar_value: avatar.value,
+  };
+
+  return (
+    <div className="field">
+      <div className="lab">Avatar</div>
+      <div style={{ display: "flex", gap: 14, alignItems: "flex-start" }}>
+        <div style={{
+          width: 56, height: 56, borderRadius: 14, background: color, color: "#fff",
+          display: "grid", placeItems: "center", flex: "0 0 auto", position: "relative",
+          fontFamily: "var(--mono)", fontWeight: 700, fontSize: 22, letterSpacing: "-.02em",
+        }}>
+          <ProjectAvatar project={previewProject} />
+        </div>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div className="seg" style={{ marginBottom: 8 }}>
+            <button className={avatar.kind === "letter" ? "on" : ""} onClick={() => onChange({ kind: "letter", value: "" })}>Letter</button>
+            <button className={avatar.kind === "icon" ? "on" : ""} onClick={() => onChange({ kind: "icon", value: avatar.kind === "icon" && avatar.value ? avatar.value : PROJECT_ICON_LIST[0] })}>Icon</button>
+            <button className={avatar.kind === "image" ? "on" : ""} disabled={!projectId} onClick={() => { if (projectId) fileRef.current?.click(); }} title={projectId ? "Upload a square image (PNG / JPG / GIF / WebP, ≤ 2 MB)" : "Save the project first — image uploads need an id"}>Image</button>
+          </div>
+          {avatar.kind === "icon" && (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+              {PROJECT_ICON_LIST.map((k) => (
+                <button
+                  key={k}
+                  onClick={() => onChange({ kind: "icon", value: k })}
+                  title={k}
+                  style={{
+                    width: 34, height: 34, borderRadius: 8,
+                    background: avatar.value === k ? color : "var(--surface-2)",
+                    color: avatar.value === k ? "#fff" : "var(--ink-2)",
+                    border: `1px solid ${avatar.value === k ? color : "var(--line-2)"}`,
+                    display: "grid", placeItems: "center", cursor: "pointer",
+                  }}
+                >
+                  <span style={{ display: "inline-flex", width: 18, height: 18 }}>{PROJECT_ICON_RENDER[k]()}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          {avatar.kind === "image" && projectId && (
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <button className="btn btn-line btn-sm" disabled={busy} onClick={() => fileRef.current?.click()}>
+                {Icon.clip()} {busy ? "Uploading…" : avatar.value ? "Replace image" : "Choose image"}
+              </button>
+              {avatar.value && (
+                <button className="btn btn-ghost btn-sm" disabled={busy} onClick={clearImage}>
+                  {Icon.x()} Remove image
+                </button>
+              )}
+              <span className="hlp" style={{ margin: 0 }}>Square looks best. PNG / JPG / GIF / WebP, ≤ 2 MB.</span>
+            </div>
+          )}
+          {avatar.kind === "letter" && (
+            <div className="hlp" style={{ margin: 0 }}>Shows the first letter of the name on the accent color.</div>
+          )}
+          {err && <ErrNote style={{ marginTop: 8 }}>{err}</ErrNote>}
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/png,image/jpeg,image/gif,image/webp"
+            style={{ display: "none" }}
+            onChange={(e) => { const f = e.target.files?.[0]; if (f) { void upload(f); } e.target.value = ""; }}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// Reusable accent-color swatch row — same six swatches as NewProjectModal, so
+// picking a color in the edit modal produces the identical visual footprint.
+function ColorSwatches({ value, onChange }: { value: string; onChange: (c: string) => void }) {
+  return (
+    <div style={{ display: "flex", gap: 9 }}>
+      {PROJECT_COLORS.map((c) => (
+        <button key={c} onClick={() => onChange(c)} style={{
+          width: 34, height: 34, borderRadius: 9, background: c,
+          outline: value === c ? "2px solid var(--ink)" : "none", outlineOffset: 2,
+          border: "none", cursor: "pointer",
+        }} />
+      ))}
+    </div>
+  );
+}
 
 // Segmented agent picker (Claude Code / Codex …). Hidden when only one agent is
 // registered — nothing to choose. An unauthenticated agent is still selectable
@@ -179,8 +332,11 @@ export function DeleteTaskModal({ task, onClose, onDelete }: { task: TaskRow; on
 // "Refresh with AI" job state the modal polls.
 type RefreshState = { status: "idle" | "running" | "done" | "error"; draft: string; error: string; started_at: number };
 
-export function ContextModal({ project, agents, onSetDefaultAgent, onClose, onSave, onDelete, onDeprecate }: { project: ProjectRow; agents: AgentsBundle; onSetDefaultAgent: (agent: string) => void; onClose: () => void; onSave: (p: { name: string; context: string; repo_path: string; branch: string; dev_command: string; setup_command: string; test_command: string }) => void; onDelete: () => void; onDeprecate: () => void }) {
+export function ContextModal({ project, agents, onSetDefaultAgent, onClose, onSave, onDelete, onDeprecate }: { project: ProjectRow; agents: AgentsBundle; onSetDefaultAgent: (agent: string) => void; onClose: () => void; onSave: (p: { name: string; sub: string; color: string; avatar_kind: "letter" | "icon" | "image"; avatar_value: string; context: string; repo_path: string; branch: string; dev_command: string; setup_command: string; test_command: string }) => void; onDelete: () => void; onDeprecate: () => void }) {
   const [name, setName] = useState(project.name);
+  const [sub, setSub] = useState(project.sub);
+  const [color, setColor] = useState(project.color);
+  const [avatar, setAvatar] = useState<AvatarDraft>({ kind: project.avatar_kind, value: project.avatar_value });
   const [context, setContext] = useState(project.context);
   const [repo, setRepo] = useState(project.repo_path);
   const [branch, setBranch] = useState(project.branch);
@@ -269,7 +425,7 @@ export function ContextModal({ project, agents, onSetDefaultAgent, onClose, onSa
   };
 
   return (
-    <Modal title="Project context" sub={`prepended to every task in ${project.name}`} onClose={onClose} width={620}
+    <Modal title="Edit project" sub={`${project.name} · identity, avatar, and context prepended to every task`} onClose={onClose} width={620}
       footer={<>
         {confirmDel ? (
           <button className="btn-danger on" onClick={onDelete} title="Permanently remove this project, its tasks and chat history">{Icon.x()} Delete {project.name} permanently</button>
@@ -281,12 +437,23 @@ export function ContextModal({ project, agents, onSetDefaultAgent, onClose, onSa
         )}
         <span className="spacer" />
         <button className="btn btn-ghost" onClick={onClose}>Cancel</button>
-        <button className="btn btn-accent" onClick={() => onSave({ name, context, repo_path: repo, branch, dev_command: devCmd, setup_command: setupCmd, test_command: testCmd })}>{Icon.check()} Save</button>
+        <button className="btn btn-accent" onClick={() => onSave({ name, sub, color, avatar_kind: avatar.kind, avatar_value: avatar.value, context, repo_path: repo, branch, dev_command: devCmd, setup_command: setupCmd, test_command: testCmd })}>{Icon.check()} Save</button>
       </>}>
-      <div className="field">
-        <div className="lab">Project name</div>
-        <input type="text" value={name} onChange={(e) => setName(e.target.value)} />
+      <div style={{ display: "flex", gap: 14 }}>
+        <div className="field" style={{ flex: 1 }}>
+          <div className="lab">Project name</div>
+          <input type="text" value={name} onChange={(e) => setName(e.target.value)} />
+        </div>
+        <div className="field" style={{ flex: "0 0 170px" }}>
+          <div className="lab">Tagline</div>
+          <input type="text" value={sub} placeholder="e.g. email client" onChange={(e) => setSub(e.target.value)} />
+        </div>
       </div>
+      <div className="field">
+        <div className="lab">Accent color</div>
+        <ColorSwatches value={color} onChange={setColor} />
+      </div>
+      <AvatarPicker projectId={project.id} name={name} color={color} avatar={avatar} onChange={setAvatar} />
       <div className="field">
         <div className="lab ctx-lab">
           <span>What we&apos;re building</span>
@@ -466,13 +633,16 @@ export function SessionsModal({ project, onClose, onJump }: { project: ProjectRo
   );
 }
 
-export function NewProjectModal({ onClose, onCreate, onOpenImport }: { onClose: () => void; onCreate: (i: { name: string; sub: string; color: string; context: string; repo_path: string; branch?: string }) => void | Promise<void>; onOpenImport?: () => void }) {
+export function NewProjectModal({ onClose, onCreate, onOpenImport }: { onClose: () => void; onCreate: (i: { name: string; sub: string; color: string; context: string; repo_path: string; branch?: string; avatar_kind?: "letter" | "icon"; avatar_value?: string }) => void | Promise<void>; onOpenImport?: () => void }) {
   const [name, setName] = useState("");
   const [sub, setSub] = useState("");
   const [context, setContext] = useState("");
   const [repo, setRepo] = useState("");
-  const colors = ["#C2603C", "#3E7CA8", "#6B6F8C", "#5C8C5A", "#9A6E14", "#9E5BA0"];
-  const [color, setColor] = useState(colors[0]);
+  const [color, setColor] = useState(PROJECT_COLORS[0]);
+  // Only letter + icon at create time — an image upload needs a project id, so
+  // it's deferred to the Edit surface (the picker there disables the image tab
+  // until a project exists). Users who want an image just save first, then edit.
+  const [avatar, setAvatar] = useState<AvatarDraft>({ kind: "letter", value: "" });
   const showImport = clientFeatures().folderImport && !!onOpenImport;
   // Where the code comes from: a fresh/local folder (the greenfield path) or a
   // clone of one of the user's GitHub repos (the onboarding path).
@@ -486,7 +656,14 @@ export function NewProjectModal({ onClose, onCreate, onOpenImport }: { onClose: 
 
   const submit = async () => {
     if (!ok) return;
-    const base = { name: name.trim(), sub: sub.trim() || "app", color, context: context.trim() };
+    // 'image' isn't reachable at create time — no project id to upload against —
+    // so narrow to the two kinds POST /api/projects actually accepts.
+    const createAvatar: { avatar_kind?: "icon"; avatar_value?: string } =
+      avatar.kind === "icon" ? { avatar_kind: "icon", avatar_value: avatar.value } : {};
+    const base = {
+      name: name.trim(), sub: sub.trim() || "app", color, context: context.trim(),
+      ...createAvatar,
+    };
     if (mode === "fresh") { await onCreate({ ...base, repo_path: repo.trim() }); return; }
     // Clone first; only create the project once the repo actually landed.
     setCloning(true);
@@ -522,12 +699,9 @@ export function NewProjectModal({ onClose, onCreate, onOpenImport }: { onClose: 
       </div>
       <div className="field">
         <div className="lab">Accent color</div>
-        <div style={{ display: "flex", gap: 9 }}>
-          {colors.map((c) => (
-            <button key={c} onClick={() => setColor(c)} style={{ width: 34, height: 34, borderRadius: 9, background: c, outline: color === c ? "2px solid var(--ink)" : "none", outlineOffset: 2, border: "none", cursor: "pointer" }} />
-          ))}
-        </div>
+        <ColorSwatches value={color} onChange={setColor} />
       </div>
+      <AvatarPicker projectId={null} name={name} color={color} avatar={avatar} onChange={setAvatar} />
       <div className="field">
         <div className="lab">{Icon.folder()} Code</div>
         <div className="seg">

@@ -9,6 +9,8 @@ export interface ProjectRow {
   icon: string;
   sub: string;
   color: string;
+  avatar_kind: "letter" | "icon" | "image";
+  avatar_value: string;
   context: string;
   repo_path: string;
   branch: string;
@@ -64,6 +66,8 @@ export interface NeedsYouRow {
   project_name: string;
   project_color: string;
   project_icon: string;
+  project_avatar_kind: string;
+  project_avatar_value: string;
   waiting_since: number;
 }
 // A row in the ⌘K palette's session search: any real task across the active
@@ -80,6 +84,8 @@ export interface PaletteTaskRow {
   project_name: string;
   project_color: string;
   project_icon: string;
+  project_avatar_kind: string;
+  project_avatar_value: string;
 }
 export interface Msg {
   id: string;

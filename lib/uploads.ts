@@ -51,3 +51,47 @@ export function removeTaskUploads(taskId: string): void {
     // best-effort — orphaned files are harmless
   }
 }
+
+// Per-project avatar uploads. Mirrors the task-uploads layout: one dir per
+// project under DB_DIR, files named <nanoid>.<ext> so the URL segment is safe.
+// Kept separate from task attachments because they're a different lifetime
+// (project-scoped, not chat-scoped) and never enter an agent turn.
+export const PROJECT_AVATARS_DIR = path.join(DB_DIR, "project-avatars");
+
+// Only browser-renderable image types — the avatar is displayed via <img>. No
+// text/plain here (that's a chat attachment thing, not an identity glyph).
+export const AVATAR_EXT_BY_MIME: Record<string, string> = { ...IMAGE_EXT_BY_MIME };
+
+// Small cap — rail chips are ~28px so even a 2 MB source is overkill. Kept low
+// so a user can't fill their disk with per-project avatars either.
+export const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
+
+export function projectAvatarDir(projectId: string): string {
+  return path.join(PROJECT_AVATARS_DIR, projectId);
+}
+
+/** Best-effort removal of a project's avatar dir (project hard delete). */
+export function removeProjectAvatars(projectId: string): void {
+  try {
+    fs.rmSync(projectAvatarDir(projectId), { recursive: true, force: true });
+  } catch {
+    // best-effort — orphaned files are harmless
+  }
+}
+
+/**
+ * Delete every stored avatar image for a project EXCEPT `keep` (the filename
+ * we want to survive). Called before/after a PATCH that swaps images or reverts
+ * to letter/icon, so the project only ever holds one live avatar file on disk.
+ */
+export function pruneProjectAvatars(projectId: string, keep?: string): void {
+  const dir = projectAvatarDir(projectId);
+  try {
+    for (const name of fs.readdirSync(dir)) {
+      if (name === keep) continue;
+      try { fs.unlinkSync(path.join(dir, name)); } catch { /* best-effort */ }
+    }
+  } catch {
+    // dir doesn't exist yet — nothing to prune
+  }
+}

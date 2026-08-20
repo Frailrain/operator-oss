@@ -6,7 +6,7 @@ import { Icon } from "../icons";
 import { isAwaiting, relTime } from "./format";
 import { SLABEL, AWAIT_LABEL, SEARCH_MIN, type ProjectRow, type TaskRow, type AgentsBundle, type TaskView } from "./types";
 import { agentLabel } from "./agents";
-import { StatusDot, PriPill, SearchBar, AgentBadge } from "./shared";
+import { StatusDot, PriPill, ProjectAvatar, SearchBar, AgentBadge } from "./shared";
 import { TaskMenu } from "./TaskMenu";
 import { TaskCardSkeleton } from "./Layout";
 import { TaskBoard } from "./TaskBoard";
@@ -164,7 +164,7 @@ export function TasksColumn({ project, agents, tasks, suggested, selTaskId, runn
         <div className="pb-row">
           {onBack && <button className="mobile-back" onClick={onBack} title="Back to projects" aria-label="Back to projects">{Icon.chevRight({ style: { transform: "rotate(180deg)" } })}</button>}
           <button className="pb-home" onClick={onShowRecap} title="Project recap / overview">
-            <span className="pb-pic" style={{ background: project.color }}>{project.name[0]}</span>
+            <span className="pb-pic" style={{ background: project.color }}><ProjectAvatar project={project} /></span>
             <span className="pb-name">{project.name}</span>
           </button>
           <button className="btn btn-line btn-sm" onClick={onShowSessions} title="Agent sessions run under this project">{Icon.clock()} Sessions</button>

@@ -40,6 +40,14 @@ export function init(db: Database.Database) {
       port          INTEGER NOT NULL DEFAULT 0,
       -- Which agent driver new tasks in this project run under (lib/agents/).
       default_agent TEXT NOT NULL DEFAULT 'claude',
+      -- Project avatar (rendered wherever the project chip appears — rail, tasks
+      -- header, board header, session breadcrumb, palette, "needs you" menu):
+      --   'letter' → first letter of name on the accent color (historical default)
+      --   'icon'   → curated glyph keyed by avatar_value, rendered in accent color
+      --   'image'  → per-project upload, filename in avatar_value, served under
+      --              DB_DIR/project-avatars/<id>/<file> (see lib/uploads.ts)
+      avatar_kind  TEXT NOT NULL DEFAULT 'letter',
+      avatar_value TEXT NOT NULL DEFAULT '',
       position    INTEGER NOT NULL DEFAULT 0,
       deprecated  INTEGER NOT NULL DEFAULT 0,
       -- 1 for the built-in "Welcome" tutorial project so it's excluded from the
@@ -297,6 +305,13 @@ export function migrate(db: Database.Database) {
   // Agent-driver seam (lib/agents/): which driver new tasks default to. Every
   // pre-seam project ran Claude, so the column default backfills correctly.
   add("default_agent", "TEXT NOT NULL DEFAULT 'claude'");
+  // Avatar (kind + value): 'letter' (the historical behavior — first letter of the
+  // name on the accent-colored chip), 'icon' (a curated glyph key rendered in the
+  // accent color), or 'image' (a per-project uploaded file, stored under
+  // DB_DIR/project-avatars/<id>/<value> — see lib/uploads.ts). Default 'letter'
+  // preserves every existing project's look on upgrade.
+  add("avatar_kind", "TEXT NOT NULL DEFAULT 'letter'");
+  add("avatar_value", "TEXT NOT NULL DEFAULT ''");
   // Manual sidebar ordering. Backfill in creation order so existing projects
   // keep the order they had when this column was the implicit sort.
   if (!cols.includes("position")) {

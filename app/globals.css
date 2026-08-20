@@ -284,6 +284,22 @@ button{font-family:inherit;color:inherit;cursor:pointer;border:none;background:n
   width:30px;height:30px;flex:0 0 auto;border-radius:9px;display:grid;place-items:center;position:relative;
   font-family:var(--mono);font-weight:700;font-size:13px;color:#fff;letter-spacing:-.02em;
 }
+/* Uploaded image avatar — square-cropped to fill the chip via object-fit: cover
+   (files are stored at their original size, rendered small; see lib/uploads.ts).
+   Applies uniformly across every chip site (rail, tasks header, board header,
+   session breadcrumb, palette, "needs you" menu) so an image avatar shows up
+   everywhere the letter/icon variant would. */
+.pic-img{
+  width:100%;height:100%;object-fit:cover;display:block;border-radius:inherit;
+}
+/* Icon-mode glyph: inherits the chip's white color, sized ~65% of the chip so
+   the glyph reads as a distinct mark rather than an over-shrunk detail. */
+.pic-ic{display:inline-flex;align-items:center;justify-content:center;width:65%;height:65%;line-height:0;}
+.pic-ic svg{width:100%;height:100%;}
+/* NB: the image relies on its own border-radius (inherit) to clip to the
+   rounded chip — NOT overflow:hidden on the parent — because the .proj rail
+   chip carries a `.proj-await` badge that sits outside its bounds via
+   negative offsets. Overflow-clipping the chip would eat that badge. */
 .proj .pmeta{flex:1;min-width:0;}
 .proj .pname{font-weight:650;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:-.01em;}
 .proj .psub{font-family:var(--mono);font-size:10px;color:var(--ink-3);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}

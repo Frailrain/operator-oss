@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import type { Priority, Status } from "@/lib/types";
 import { Icon, AgentMark } from "../icons";
 import { SCLS, SLABEL, AWAIT_LABEL } from "./types";
+import { PROJECT_ICON_LIST, type ProjectIconKey } from "@/lib/projectIcons";
 
 export function StatusDot({ status, running, awaiting, lg }: { status: Status; running?: boolean; awaiting?: boolean; lg?: boolean }) {
   // Signal language (mission-control): "needs your input" is an alert coral, a
@@ -37,6 +38,60 @@ export function SearchBar({ value, onChange, placeholder }: { value: string; onC
       {value && <button className="search-clear" title="Clear search" onClick={() => onChange("")}>{Icon.x()}</button>}
     </div>
   );
+}
+
+// The client-side icon set backing PROJECT_ICON_LIST — one glyph per key. Kept
+// in step with the server-side whitelist (lib/projectIcons.ts) by iterating it:
+// adding a key that isn't in Icon will surface as a build error here, not a
+// silent blank chip in the rail.
+export const PROJECT_ICON_RENDER: Record<ProjectIconKey, () => React.ReactElement> = {
+  folder: () => Icon.folder(),
+  github: () => Icon.github(),
+  terminal: () => Icon.terminal(),
+  chart: () => Icon.chart(),
+  bolt: () => Icon.bolt(),
+  spark: () => Icon.spark(),
+  flag: () => Icon.flag(),
+  doc: () => Icon.doc(),
+  git: () => Icon.git(),
+  gear: () => Icon.gear(),
+};
+export { PROJECT_ICON_LIST } from "@/lib/projectIcons";
+
+/**
+ * Everything the project chip needs to render, from any of the row shapes that
+ * carry a project (ProjectRow, NeedsYouRow, PaletteTaskRow). Callers own the
+ * outer chip styling (size, border-radius, background color) — this component
+ * just paints the CONTENT: an <img>, an SVG glyph, or the fallback letter.
+ */
+export interface AvatarSource {
+  id: string;
+  name: string;
+  avatar_kind?: string | null;
+  avatar_value?: string | null;
+  // Kept for the legacy `p.icon` letter override; ignored for icon/image kinds.
+  icon?: string | null;
+}
+export function ProjectAvatar({ project }: { project: AvatarSource }) {
+  const kind = project.avatar_kind || "letter";
+  if (kind === "image" && project.avatar_value) {
+    // Cache-busted by nanoid filename — a re-upload changes the filename, so
+    // <img> naturally refreshes without any explicit cache invalidation.
+    return (
+      <img
+        className="pic-img"
+        src={`/api/projects/${project.id}/avatar/${encodeURIComponent(project.avatar_value)}`}
+        alt=""
+        draggable={false}
+      />
+    );
+  }
+  if (kind === "icon" && project.avatar_value && (PROJECT_ICON_RENDER as Record<string, (() => React.ReactElement) | undefined>)[project.avatar_value]) {
+    const render = PROJECT_ICON_RENDER[project.avatar_value as ProjectIconKey];
+    return <span className="pic-ic">{render()}</span>;
+  }
+  const letter = (project.icon || project.name[0] || "?").toUpperCase();
+  return <>{letter}</>;
 }
 
 // Chat avatar. The assistant side wears the brand mark of the agent the task

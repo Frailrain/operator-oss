@@ -6,7 +6,7 @@ import { Icon } from "../icons";
 import { isAwaiting, relTime } from "./format";
 import { SEARCH_MIN, type ProjectRow, type TaskRow, type AgentsBundle, type TaskView } from "./types";
 import { agentLabel } from "./agents";
-import { StatusDot, PriPill, SearchBar, AgentBadge } from "./shared";
+import { StatusDot, PriPill, ProjectAvatar, SearchBar, AgentBadge } from "./shared";
 import { TaskMenu } from "./TaskMenu";
 
 // The kanban alternative to the grouped task list (layout from the Claude
@@ -331,7 +331,7 @@ export function BoardWorkspace({ project, agents, tasks, suggested, selTaskId, r
   return (
     <div className="col board-ws">
       <div className="bws-h">
-        <span className="bws-pic" style={{ background: project.color }}>{project.name[0]}</span>
+        <span className="bws-pic" style={{ background: project.color }}><ProjectAvatar project={project} /></span>
         <h1 className="bws-name">{project.name}</h1>
         <span className="bws-count">{total} task{total !== 1 ? "s" : ""}</span>
         <span className="spacer" />
