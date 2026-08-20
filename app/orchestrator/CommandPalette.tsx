@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../icons";
 import { jget } from "./api";
 import type { PaletteTaskRow, ProjectRow } from "./types";
-import { StatusDot } from "./shared";
+import { ProjectAvatar, StatusDot } from "./shared";
 
 // One executable command surfaced by the palette. Callers pass only the
 // commands that currently make sense (e.g. no "Toggle Terminal" without a
@@ -152,7 +152,7 @@ export function CommandPalette({ projects, commands, onPickProject, onPickTask, 
       const p = entry.project;
       return (
         <button key={entryKey(entry)} {...props}>
-          <span className="pr-chip" style={{ background: p.color }}>{(p.icon || p.name[0] || "?").toUpperCase()}</span>
+          <span className="pr-chip" style={{ background: p.color }}><ProjectAvatar project={p} /></span>
           <span className="pr-title">{p.name}</span>
           {p.sub && <span className="pr-sub">{p.sub}</span>}
           {idx === active && <span className="pr-hint">⏎ open</span>}
@@ -164,7 +164,10 @@ export function CommandPalette({ projects, commands, onPickProject, onPickTask, 
       return (
         <button key={entryKey(entry)} {...props}>
           <span className="pr-chip" style={{ background: t.project_color }} title={t.project_name}>
-            {(t.project_icon || t.project_name[0] || "?").toUpperCase()}
+            <ProjectAvatar project={{
+              id: t.project_id, name: t.project_name, icon: t.project_icon,
+              avatar_kind: t.project_avatar_kind, avatar_value: t.project_avatar_value,
+            }} />
           </span>
           <StatusDot status={t.status} running={t.running === 1} awaiting={t.awaiting_input === 1 && t.running !== 1} />
           <span className="pr-title">{t.title}</span>

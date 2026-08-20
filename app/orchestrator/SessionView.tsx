@@ -11,7 +11,7 @@ import {
   type ProjectRow, type TaskRow, type Msg, type SyncStatusResp, type AgentsBundle,
 } from "./types";
 import { capsFor, agentLabel, findAgent } from "./agents";
-import { StatusDot, Avatar, Popover, AgentBadge, Skel } from "./shared";
+import { StatusDot, Avatar, Popover, AgentBadge, ProjectAvatar, Skel } from "./shared";
 import { MessageView, SessionBreak } from "./Transcript";
 import { Composer } from "./Composer";
 import { SessionRail } from "./SessionRail";
@@ -300,7 +300,7 @@ export function SessionView({ project, task, agents, messages, running, blockedB
           {onBack && <button className="mobile-back" onClick={onBack} title="Back to tasks" aria-label="Back to tasks">{Icon.chevRight({ style: { transform: "rotate(180deg)" } })}</button>}
           <div className="sh-main">
             <div className="crumb">
-              <span className="pic" style={{ width: 16, height: 16, borderRadius: 5, background: project.color, display: "grid", placeItems: "center", color: "#fff", fontSize: 9, fontWeight: 700 }}>{project.name[0]}</span>
+              <span className="pic" style={{ width: 16, height: 16, borderRadius: 5, background: project.color, display: "grid", placeItems: "center", color: "#fff", fontSize: 9, fontWeight: 700, overflow: "hidden" }}><ProjectAvatar project={project} /></span>
               {project.name} <span className="sep">/</span> task
             </div>
             <div className="sh-title">{task.title}</div>

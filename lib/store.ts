@@ -101,12 +101,15 @@ export function listNeedsYou(): {
   project_name: string;
   project_color: string;
   project_icon: string;
+  project_avatar_kind: string;
+  project_avatar_value: string;
   waiting_since: number;
 }[] {
   return getDb()
     .prepare(
       `SELECT t.id, t.project_id, t.title,
          p.name AS project_name, p.color AS project_color, p.icon AS project_icon,
+         p.avatar_kind AS project_avatar_kind, p.avatar_value AS project_avatar_value,
          COALESCE((SELECT MAX(m.created_at) FROM messages m WHERE m.task_id = t.id), t.updated_at) AS waiting_since
        FROM tasks t
        JOIN projects p ON p.id = t.project_id
@@ -160,6 +163,8 @@ export function listAllTasksLite(): {
   project_name: string;
   project_color: string;
   project_icon: string;
+  project_avatar_kind: string;
+  project_avatar_value: string;
 }[] {
   // `awaiting_input` is the DERIVED value (via NEEDS_YOU) so palette rows
   // agree with project badges and the titlebar pill — a settled, read task
@@ -168,7 +173,8 @@ export function listAllTasksLite(): {
     .prepare(
       `SELECT t.id, t.project_id, t.title, t.status, t.running, t.updated_at,
          CASE WHEN ${NEEDS_YOU} THEN 1 ELSE 0 END AS awaiting_input,
-         p.name AS project_name, p.color AS project_color, p.icon AS project_icon
+         p.name AS project_name, p.color AS project_color, p.icon AS project_icon,
+         p.avatar_kind AS project_avatar_kind, p.avatar_value AS project_avatar_value
        FROM tasks t
        JOIN projects p ON p.id = t.project_id
        WHERE t.suggested = 0 AND p.deprecated = 0
@@ -185,6 +191,8 @@ export function createProject(input: {
   context?: string;
   repo_path?: string;
   branch?: string;
+  avatar_kind?: Project["avatar_kind"];
+  avatar_value?: string;
 }): Project {
   const now = Date.now();
   const id = nanoid();
@@ -194,12 +202,17 @@ export function createProject(input: {
   // New projects inherit the app-level default agent (Settings → Run defaults);
   // per-project it can then be changed in the Context editor.
   const defaultAgent = getSetting("default_agent") || "claude";
+  const avatarKind: Project["avatar_kind"] =
+    input.avatar_kind === "icon" || input.avatar_kind === "image" ? input.avatar_kind : "letter";
+  // A non-icon/image kind carries no value — enforce here so the caller can't
+  // land the DB in a state the PATCH validator would reject on the next edit.
+  const avatarValue = avatarKind === "letter" ? "" : (input.avatar_value ?? "");
   getDb()
     .prepare(
-      `INSERT INTO projects (id, name, icon, sub, color, context, repo_path, branch, default_agent, port, position, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO projects (id, name, icon, sub, color, context, repo_path, branch, default_agent, avatar_kind, avatar_value, port, position, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
-    .run(id, input.name, icon, input.sub ?? "", input.color ?? "#C2603C", input.context ?? "", input.repo_path ?? "", input.branch ?? "main", defaultAgent, nextServicePort(), position, now);
+    .run(id, input.name, icon, input.sub ?? "", input.color ?? "#C2603C", input.context ?? "", input.repo_path ?? "", input.branch ?? "main", defaultAgent, avatarKind, avatarValue, nextServicePort(), position, now);
   return getProject(id)!;
 }
 
@@ -228,12 +241,17 @@ export function updateProject(id: string, patch: Partial<Omit<Project, "id" | "c
   const cur = getProject(id);
   if (!cur) return undefined;
   const n = { ...cur, ...patch };
+  const avatarKind: Project["avatar_kind"] =
+    n.avatar_kind === "icon" || n.avatar_kind === "image" ? n.avatar_kind : "letter";
+  // A non-image kind can't carry an image filename (and vice-versa); drop the
+  // value so removing an image really does revert to the letter/icon default.
+  const avatarValue = avatarKind === "letter" ? "" : (n.avatar_value ?? "");
   getDb()
     .prepare(
       `UPDATE projects SET name = ?, icon = ?, sub = ?, color = ?, context = ?, repo_path = ?, branch = ?,
-        dev_command = ?, setup_command = ?, test_command = ?, default_agent = ?, deprecated = ? WHERE id = ?`
+        dev_command = ?, setup_command = ?, test_command = ?, default_agent = ?, avatar_kind = ?, avatar_value = ?, deprecated = ? WHERE id = ?`
     )
-    .run(n.name, (n.icon || "?").toUpperCase().slice(0, 1), n.sub, n.color, n.context, n.repo_path, n.branch, n.dev_command ?? "", n.setup_command ?? "", n.test_command ?? "", n.default_agent || "claude", n.deprecated ? 1 : 0, id);
+    .run(n.name, (n.icon || "?").toUpperCase().slice(0, 1), n.sub, n.color, n.context, n.repo_path, n.branch, n.dev_command ?? "", n.setup_command ?? "", n.test_command ?? "", n.default_agent || "claude", avatarKind, avatarValue, n.deprecated ? 1 : 0, id);
   return getProject(id);
 }
 

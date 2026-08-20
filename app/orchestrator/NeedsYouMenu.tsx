@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Popover, LoadNote } from "./shared";
+import { Popover, LoadNote, ProjectAvatar } from "./shared";
 import { jget } from "./api";
 import { waitedFor } from "./format";
 import type { NeedsYouRow } from "./types";
@@ -39,7 +39,10 @@ export function NeedsYouMenu({ onJump, onClose }: { onJump: (projectId: string, 
               onClick={() => { onJump(r.project_id, r.id); onClose(); }}
             >
               <span className="ny-proj" style={{ background: r.project_color }} title={r.project_name}>
-                {(r.project_icon || r.project_name[0] || "?").toUpperCase()}
+                <ProjectAvatar project={{
+                  id: r.project_id, name: r.project_name, icon: r.project_icon,
+                  avatar_kind: r.project_avatar_kind, avatar_value: r.project_avatar_value,
+                }} />
               </span>
               <span className="ny-text">
                 <span className="ny-title">{r.title}</span>

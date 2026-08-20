@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { Icon } from "../icons";
 import { bucketProjectsByActivity, fmtCost, relTime, sortProjects } from "./format";
 import { PROJECT_SORT_LABELS, SEARCH_MIN, type AgentInfo, type ProjectRow, type ProjectSort } from "./types";
-import { Popover, SearchBar } from "./shared";
+import { Popover, ProjectAvatar, SearchBar } from "./shared";
 
 // Footer line under "Your workspace": the real auth state per connected agent,
 // from GET /api/agents (which reports the EFFECTIVE billing credential — an
@@ -73,7 +73,7 @@ export function ProjectsColumn({ projects, deprecated, agents, selId, running, w
       title={canDrag ? "Drag to reorder" : undefined}
     >
       <div className="pic" style={{ background: p.color }}>
-        {p.name[0]}
+        <ProjectAvatar project={p} />
         {p.awaiting_count > 0 && (
           <span className="proj-await" title={`${p.awaiting_count} task${p.awaiting_count !== 1 ? "s" : ""} waiting on your input`}>{p.awaiting_count}</span>
         )}
@@ -152,7 +152,7 @@ export function ProjectsColumn({ projects, deprecated, agents, selId, running, w
               </button>
               {showDeprecated && deprecated.map((p) => (
                 <div key={p.id} className="proj dep" title={`${p.name} — deprecated. Restore to continue building on it.`}>
-                  <div className="pic" style={{ background: p.color }}>{p.name[0]}</div>
+                  <div className="pic" style={{ background: p.color }}><ProjectAvatar project={p} /></div>
                   <div className="pmeta">
                     <div className="pname">{p.name}</div>
                     <div className="psub">{p.task_count} task{p.task_count !== 1 ? "s" : ""}{p.sub ? ` · ${p.sub}` : ""}</div>
