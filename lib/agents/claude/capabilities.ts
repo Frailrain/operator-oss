@@ -18,14 +18,17 @@ import type { AgentCapabilities } from "../types";
 //
 // contextWindow is the window Claude Code actually runs, not the model's API
 // maximum: a bare family alias runs the standard 200k window and the `[1m]`
-// variant opts into the 1M beta. Fable is the exception — it's 1M natively
-// (`fable[1m]` resolves to plain claude-fable-5), so there's no variant to list.
+// variant opts into the 1M beta. Fable is 1M natively, and the bare `fable`
+// alias isn't recognised by every CLI/account combination ("There's an issue
+// with the selected model (fable): It may not exist or you may not have access
+// to it.") — so it's spelled as the full model id `claude-fable-5`, which the
+// CLI accepts everywhere it exists.
 const K200 = 200_000;
 const M1 = 1_000_000;
 
 export const CLAUDE_CAPABILITIES: AgentCapabilities = {
   models: [
-    { value: "fable", label: "Fable 5", sub: "most capable · 1M context", contextWindow: M1, group: "Latest" },
+    { value: "claude-fable-5", label: "Fable 5", sub: "most capable · 1M context", contextWindow: M1, group: "Latest" },
     { value: "opus", label: "Opus 5", sub: "everyday complex work", contextWindow: K200, group: "Latest" },
     { value: "sonnet", label: "Sonnet 5", sub: "efficient for routine tasks", contextWindow: K200, group: "Latest" },
     { value: "haiku", label: "Haiku 4.5", sub: "fastest, lowest cost", contextWindow: K200, group: "Latest" },
