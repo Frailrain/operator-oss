@@ -7,15 +7,28 @@ import type { Msg, TaskRow, AgentCapabilities, AgentInfo, ProjectRow, ProjectSor
 // position ASC (`.slice()` still, so callers can trust a fresh array); `alpha`
 // case-insensitive by name; `needs` puts projects with something awaiting first,
 // ordered by most recent awaiting activity (awaiting_since DESC), then the rest
-// by last_activity DESC. Stable across ties within each bucket.
+// by last_activity DESC. `activity` groups by recency bucket (past 24h, week,
+// month, 30–60d, 60+d) and alpha-sorts within each — the rail renders the
+// bucket boundaries as section headers via bucketProjectsByActivity(). Stable
+// across ties within each bucket. `now` is injected for tests; production
+// callers omit it and get Date.now().
 export function sortProjects<T extends Pick<ProjectRow, "name" | "awaiting_since" | "last_activity">>(
   projects: T[],
   mode: ProjectSort,
+  now: number = Date.now(),
 ): T[] {
   const arr = projects.slice();
   if (mode === "manual") return arr;
   if (mode === "alpha") {
     return arr.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+  }
+  if (mode === "activity") {
+    return arr.sort((a, b) => {
+      const ba = activityBucket(a.last_activity, now);
+      const bb = activityBucket(b.last_activity, now);
+      if (ba !== bb) return ba - bb;
+      return a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+    });
   }
   // "needs": awaiting bucket first (awaiting_since > 0), then the rest.
   return arr.sort((a, b) => {
@@ -25,6 +38,55 @@ export function sortProjects<T extends Pick<ProjectRow, "name" | "awaiting_since
     if (aAwait === 1) return b.awaiting_since - a.awaiting_since;
     return (b.last_activity || 0) - (a.last_activity || 0);
   });
+}
+
+// Recency buckets for the "By activity" sort mode. Boundaries are inclusive of
+// the earlier bucket (24h means "within the last 24 hours"). A project that has
+// never been touched (last_activity falsy) lands in Backburner — it hasn't seen
+// activity in a very long time (i.e., ever), which matches how the rail should
+// treat it. Numeric bucket keys so sorts read naturally; the label lookup lives
+// alongside in ACTIVITY_BUCKET_LABELS.
+export type ActivityBucket = 0 | 1 | 2 | 3 | 4;
+export const ACTIVITY_BUCKET_LABELS: Record<ActivityBucket, string> = {
+  0: "Current",
+  1: "This week",
+  2: "This month",
+  3: "Older",
+  4: "Backburner",
+};
+const DAY = 86_400_000;
+export function activityBucket(lastActivity: number, now: number = Date.now()): ActivityBucket {
+  if (!lastActivity) return 4;
+  const age = now - lastActivity;
+  if (age <= DAY) return 0;
+  if (age <= 7 * DAY) return 1;
+  if (age <= 30 * DAY) return 2;
+  if (age <= 60 * DAY) return 3;
+  return 4;
+}
+
+// Group projects for the rail's "By activity" mode into ordered buckets with
+// labels. Empty buckets are dropped so the rail doesn't render header noise for
+// modes a workspace hasn't reached (a fresh install will only show "Current"
+// and "Backburner", not the empty middle three). Callers pre-sort via
+// sortProjects("activity"), so the projects inside each bucket already read
+// alphabetically — this helper just splits them at the bucket boundaries.
+export interface ActivitySection<T> { key: ActivityBucket; label: string; projects: T[] }
+export function bucketProjectsByActivity<T extends Pick<ProjectRow, "last_activity">>(
+  projects: T[],
+  now: number = Date.now(),
+): ActivitySection<T>[] {
+  const buckets = new Map<ActivityBucket, T[]>();
+  for (const p of projects) {
+    const k = activityBucket(p.last_activity, now);
+    const arr = buckets.get(k) ?? [];
+    arr.push(p);
+    buckets.set(k, arr);
+  }
+  const order: ActivityBucket[] = [0, 1, 2, 3, 4];
+  return order
+    .filter((k) => (buckets.get(k)?.length ?? 0) > 0)
+    .map((k) => ({ key: k, label: ACTIVITY_BUCKET_LABELS[k], projects: buckets.get(k)! }));
 }
 
 // Compact token count: 1234 → "1.2k", 1_200_000 → "1.2M".

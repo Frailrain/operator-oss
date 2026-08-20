@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { Icon } from "../icons";
-import { fmtCost, relTime, sortProjects } from "./format";
+import { bucketProjectsByActivity, fmtCost, relTime, sortProjects } from "./format";
 import { PROJECT_SORT_LABELS, SEARCH_MIN, type AgentInfo, type ProjectRow, type ProjectSort } from "./types";
 import { Popover, SearchBar } from "./shared";
 
@@ -18,10 +18,10 @@ function agentAuthLine(agents: AgentInfo[]): string {
   return parts.length ? parts.join(", ") : "No agent connected";
 }
 
-export function ProjectsColumn({ projects, deprecated, agents, selId, running, width, sort, onSetSort, onSelect, onNew, onOpenAppearance, onReorder, onRestore, onCollapse, settingsActive, onOpenSettings, mobile }: {
+export function ProjectsColumn({ projects, deprecated, agents, selId, running, width, sort, onSetSort, onSelect, onNew, onReorder, onRestore, onCollapse, settingsActive, onOpenSettings, mobile }: {
   projects: ProjectRow[]; deprecated: ProjectRow[]; agents: AgentInfo[]; selId: string | null; running: Set<string>; width: number;
   sort: ProjectSort; onSetSort: (s: ProjectSort) => void;
-  onSelect: (id: string) => void; onNew: () => void; onOpenAppearance: () => void;
+  onSelect: (id: string) => void; onNew: () => void;
   onReorder: (ids: string[]) => void; onRestore: (id: string) => void; onCollapse: () => void;
   settingsActive: boolean; onOpenSettings: () => void; mobile?: boolean;
 }) {
@@ -39,6 +39,12 @@ export function ProjectsColumn({ projects, deprecated, agents, selId, running, w
   // derived view over the server's position, so a drop would silently no-op.
   // Disable the draggable attribute AND the drop handlers so nothing wiggles.
   const canDrag = sort === "manual";
+  // Recency section headers only render when the active sort asked for them
+  // (and we're not showing filtered search hits — search flattens the list).
+  const sections = useMemo(
+    () => (sort === "activity" && !q ? bucketProjectsByActivity(shown) : null),
+    [sort, q, shown],
+  );
 
   const drop = (targetId: string) => {
     if (dragId && dragId !== targetId) {
@@ -53,6 +59,37 @@ export function ProjectsColumn({ projects, deprecated, agents, selId, running, w
     setDragId(null);
     setOverId(null);
   };
+
+  const projRow = (p: ProjectRow) => (
+    <button
+      key={p.id}
+      className={`proj ${p.id === selId ? "sel" : ""} ${dragId === p.id ? "dragging" : ""} ${overId === p.id && dragId && dragId !== p.id ? "drag-over" : ""}`}
+      onClick={() => onSelect(p.id)}
+      draggable={canDrag}
+      onDragStart={canDrag ? (e) => { setDragId(p.id); e.dataTransfer.effectAllowed = "move"; } : undefined}
+      onDragOver={canDrag ? (e) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; if (dragId) setOverId(p.id); } : undefined}
+      onDrop={canDrag ? (e) => { e.preventDefault(); drop(p.id); } : undefined}
+      onDragEnd={canDrag ? () => { setDragId(null); setOverId(null); } : undefined}
+      title={canDrag ? "Drag to reorder" : undefined}
+    >
+      <div className="pic" style={{ background: p.color }}>
+        {p.name[0]}
+        {p.awaiting_count > 0 && (
+          <span className="proj-await" title={`${p.awaiting_count} task${p.awaiting_count !== 1 ? "s" : ""} waiting on your input`}>{p.awaiting_count}</span>
+        )}
+      </div>
+      <div className="pmeta">
+        <div className="pname">{p.name}</div>
+        <div className="psub">
+          {p.task_count} task{p.task_count !== 1 ? "s" : ""}{p.sub ? ` · ${p.sub}` : ""}
+          {p.cost_usd > 0 && <span className="psub-cost" title="Total spend across this project's tasks"> · {fmtCost(p.cost_usd)}</span>}
+        </div>
+      </div>
+      <div className="pcount" title={p.last_activity ? `Last touched ${relTime(p.last_activity)}` : "Never touched"}>
+        {p.last_activity ? relTime(p.last_activity) : "never"}
+      </div>
+    </button>
+  );
 
   return (
     <div className="col col-projects" style={{ flexBasis: width }}>
@@ -70,7 +107,7 @@ export function ProjectsColumn({ projects, deprecated, agents, selId, running, w
           {sortOpen && (
             <Popover onClose={() => setSortOpen(false)}>
               <div className="pop-sec">Sort by</div>
-              {(["manual", "alpha", "needs"] as ProjectSort[]).map((m) => (
+              {(["manual", "alpha", "needs", "activity"] as ProjectSort[]).map((m) => (
                 <div
                   key={m}
                   className="pop-item"
@@ -83,43 +120,20 @@ export function ProjectsColumn({ projects, deprecated, agents, selId, running, w
             </Popover>
           )}
         </span>
-        <button className="icon-btn" title="Appearance" onClick={onOpenAppearance}>{Icon.sliders()}</button>
         <button className="icon-btn" title="New project" onClick={onNew}>{Icon.plus()}</button>
         {!mobile && <button className="icon-btn" title="Hide projects panel" onClick={onCollapse}>{Icon.chevRight({ style: { transform: "rotate(180deg)" } })}</button>}
       </div>
       {projects.length >= SEARCH_MIN && <SearchBar value={query} onChange={setQuery} placeholder="Search projects…" />}
       <div className="scroll">
         <div className="proj-list">
-          {shown.map((p) => (
-            <button
-              key={p.id}
-              className={`proj ${p.id === selId ? "sel" : ""} ${dragId === p.id ? "dragging" : ""} ${overId === p.id && dragId && dragId !== p.id ? "drag-over" : ""}`}
-              onClick={() => onSelect(p.id)}
-              draggable={canDrag}
-              onDragStart={canDrag ? (e) => { setDragId(p.id); e.dataTransfer.effectAllowed = "move"; } : undefined}
-              onDragOver={canDrag ? (e) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; if (dragId) setOverId(p.id); } : undefined}
-              onDrop={canDrag ? (e) => { e.preventDefault(); drop(p.id); } : undefined}
-              onDragEnd={canDrag ? () => { setDragId(null); setOverId(null); } : undefined}
-              title={canDrag ? "Drag to reorder" : undefined}
-            >
-              <div className="pic" style={{ background: p.color }}>
-                {p.name[0]}
-                {p.awaiting_count > 0 && (
-                  <span className="proj-await" title={`${p.awaiting_count} task${p.awaiting_count !== 1 ? "s" : ""} waiting on your input`}>{p.awaiting_count}</span>
-                )}
-              </div>
-              <div className="pmeta">
-                <div className="pname">{p.name}</div>
-                <div className="psub">
-                  {p.task_count} task{p.task_count !== 1 ? "s" : ""}{p.sub ? ` · ${p.sub}` : ""}
-                  {p.cost_usd > 0 && <span className="psub-cost" title="Total spend across this project's tasks"> · {fmtCost(p.cost_usd)}</span>}
+          {sections
+            ? sections.map((sec) => (
+                <div key={sec.key} className="proj-sec">
+                  <div className="proj-sec-head">{sec.label}</div>
+                  {sec.projects.map(projRow)}
                 </div>
-              </div>
-              <div className="pcount" title={p.last_activity ? `Last touched ${relTime(p.last_activity)}` : "Never touched"}>
-                {p.last_activity ? relTime(p.last_activity) : "never"}
-              </div>
-            </button>
-          ))}
+              ))
+            : shown.map(projRow)}
           {q && shown.length === 0 && <div className="search-empty">No projects match “{query.trim()}”.</div>}
           {!q && (
           <button className="proj" style={{ color: "var(--ink-3)" }} onClick={onNew}>
