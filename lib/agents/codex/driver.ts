@@ -47,6 +47,11 @@ function orchestratorMcpConfig(project: Project, task: Task): CodexOptions["conf
         // default per-tool-call timeout (60s) would kill the parked call, so
         // raise it to ~1 day (mirrors the Claude driver's PreToolUse hook cap).
         tool_timeout_sec: 86_400,
+        // Codex ≥0.142 gates MCP tool calls behind a per-call approval; under
+        // approvalPolicy "never" the prompt is auto-denied and every call fails
+        // with "user cancelled MCP tool call". These are our own tools — mark
+        // them pre-approved (valid modes: auto | prompt | approve).
+        default_tools_approval_mode: "approve",
         env: {
           ORCH_TASK_ID: task.id,
           ORCH_PROJECT_ID: project.id,
