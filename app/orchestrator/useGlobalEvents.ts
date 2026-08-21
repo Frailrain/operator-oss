@@ -11,7 +11,7 @@ import type { ProjectRow, TaskRow } from "./types";
 // This is what clears spinners and updates
 // the "needs you" badges for tasks whose transcript stream isn't open — only
 // the selected task has one (useTaskStream) — replacing the old 10s poll.
-export function useGlobalEvents({ selProjRef, setTaskRunning, setTasks, setProjects, loadTasks, reconcileRunning, refreshAgents }: {
+export function useGlobalEvents({ selProjRef, setTaskRunning, setTasks, setProjects, loadTasks, reconcileRunning, refreshAgents, onAppUpdate }: {
   selProjRef: MutableRefObject<string | null>;
   setTaskRunning: (id: string, on: boolean) => void;
   setTasks: React.Dispatch<React.SetStateAction<TaskRow[]>>;
@@ -19,6 +19,7 @@ export function useGlobalEvents({ selProjRef, setTaskRunning, setTasks, setProje
   loadTasks: (projectId: string, selectFirst?: boolean) => Promise<void>;
   reconcileRunning: () => Promise<void>;
   refreshAgents: () => Promise<void>;
+  onAppUpdate: (ev: { kind: "app" | "restart"; installNeeded: boolean; mismatch: string | null }) => void;
 }) {
   // Apply one lifecycle event. The payload is a fresh snapshot of the task
   // row's running/awaiting_input/status (read after the runner persisted it),
@@ -30,6 +31,10 @@ export function useGlobalEvents({ selProjRef, setTaskRunning, setTasks, setProje
     // cards, and the New-task picker all read one server-side truth. Rare event
     // (once per outage), so the extra fetch costs nothing.
     if (ev.type === "agent_auth") { void refreshAgents(); return; }
+    // A merge on the SELF project just landed. Every tab shows the same
+    // banner (refresh / restart / branch-mismatch), regardless of which
+    // project it currently has selected.
+    if (ev.type === "app_update") { onAppUpdate({ kind: ev.kind, installNeeded: ev.installNeeded, mismatch: ev.mismatch }); return; }
     // A task was hard-deleted (possibly in another tab — in this one the local
     // removal already happened, so the replay is a no-op). Drop it and adopt
     // the recomputed project badge the event carries; there's no row left to
@@ -92,4 +97,5 @@ export function useGlobalEvents({ selProjRef, setTaskRunning, setTasks, setProje
     return () => es.close();
     // All deps are stable (a ref, a setState, []-memoized callbacks).
   }, [selProjRef, setProjects, loadTasks, reconcileRunning, refreshAgents]);
+  void onAppUpdate; // referenced through handleRef; the effect deps stay stable.
 }

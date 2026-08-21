@@ -81,6 +81,13 @@ export async function GET(req: Request) {
           send({ type: "task_deleted", taskId, projectId: ev.projectId, awaiting_count: ev.awaiting_count, awaiting_since: ev.awaiting_since });
           return;
         }
+        // A merge on the SELF project just landed. Workspace-level signal (any
+        // project could be open), so the task id is dropped and the payload
+        // relays verbatim — every tab shows the same self-update banner.
+        if (ev.type === "app_update") {
+          send({ type: "app_update", kind: ev.kind, installNeeded: ev.installNeeded, mismatch: ev.mismatch });
+          return;
+        }
         const event = coarse(ev);
         if (!event) return;
         // Task deleted mid-turn (rows are hard-deleted) — nothing to report;

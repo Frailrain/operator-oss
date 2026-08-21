@@ -58,6 +58,14 @@ const serviceRouterImport = import("./lib/service-router.mjs");
 // init; ORCH_ALLOW_API_KEY_ENV=1 opts in to keeping env-provided keys).
 const envKeysImport = import("./lib/env-keys.mjs");
 
+// Self-update awareness (lib/selfUpdate.mjs): snapshot the served checkout's
+// realpath + branch + HEAD sha once at boot so the merge routes can detect
+// "this merge is landing on the app that's running me" and warn the user (or
+// restart) instead of failing silently. Snapshotting at boot rather than
+// per-request matches the running process — Next's dev server watches the
+// tree it was started on; a later `git checkout` doesn't move it.
+const selfUpdateImport = import("./lib/selfUpdate.mjs");
+
 // Per-instance overrides (see README "Configuration"). PTY_HOST/PTY_PORT must
 // match what pty-server.js binds — the sidecar is loopback-only by default and
 // is reached exclusively through this proxy.
@@ -174,7 +182,7 @@ function proxyPtyUpgrade(req, socket, head) {
   proxyReq.end();
 }
 
-Promise.all([app.prepare(), cfAccessImport, serviceRouterImport, envKeysImport]).then(([, cfAccess, serviceRouter, envKeys]) => {
+Promise.all([app.prepare(), cfAccessImport, serviceRouterImport, envKeysImport, selfUpdateImport]).then(([, cfAccess, serviceRouter, envKeys, selfUpdate]) => {
   // Before listen (= before any request can read env): drop inherited billing
   // keys so turns can't silently switch from the subscription login to
   // per-token API billing. See lib/env-keys.mjs.
@@ -234,6 +242,15 @@ Promise.all([app.prepare(), cfAccessImport, serviceRouterImport, envKeysImport])
       process.on(sig, () => process.exit(0));
     }
   }
+
+  // Boot-time snapshot for lib/selfUpdate.mjs. Not awaited by listen() so a
+  // slow-to-answer git doesn't hold the port up — the first merge that could
+  // possibly need it lands only after a user has clicked something.
+  selfUpdate.initServedCheckout().then((snap) => {
+    console.log(`[server] served checkout: ${snap.path || "?"} @ ${snap.branch || "?"}`);
+  }).catch((err) => {
+    console.warn(`[server] served-checkout probe failed: ${err?.message || err}`);
+  });
 
   server.listen(port, hostname, () => {
     restorePersistedServices();

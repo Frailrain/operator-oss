@@ -5,6 +5,7 @@ import { buildConflictPrompt } from "@/lib/agents/shared";
 import { hasTurn } from "@/lib/abort";
 import { withTaskLock } from "@/lib/taskLock";
 import { jsonGuard } from "@/lib/apiGuard";
+import { notifySelfMerge } from "@/lib/selfMerge";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
@@ -47,6 +48,10 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
         message,
       });
       if (result.ok) {
+        // Capture the pre-merge diff base for self-update classification (see
+        // merge/route.ts) before updateTask overwrites it.
+        const fromSha = task.base_sha;
+        const toSha = result.mergedSha ?? "";
         // Record the merge and advance the diff base — but do NOT change status.
         // Merging is a git action, not a declaration that the task is finished;
         // the user may merge several rounds while still iterating. They own "done".
@@ -54,6 +59,8 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
           merged_at: Date.now(),
           ...(result.mergedSha ? { base_sha: result.mergedSha } : {}),
         });
+        if (!result.alreadyMerged)
+          void notifySelfMerge({ project, taskId: id, fromSha, toSha });
       }
       return NextResponse.json({ ...prep, merged: result }, { status: result.ok ? 200 : 409 });
     }

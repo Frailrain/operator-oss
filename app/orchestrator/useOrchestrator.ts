@@ -10,6 +10,7 @@ import { DEFAULT_SETTINGS, EMPTY_AGENTS, type AgentsBundle, type OnboardingT, ty
 import { agentLabel } from "./agents";
 import { useTaskStream } from "./useTaskStream";
 import { useGlobalEvents } from "./useGlobalEvents";
+import type { SelfUpdateState } from "./SelfUpdateBanner";
 import { usePrefs } from "./usePrefs";
 import { useRecaps } from "./useRecaps";
 
@@ -148,6 +149,39 @@ export function useOrchestrator() {
   // working — the titlebar reconnect banner's input. Normally empty.
   const brokenAgents = useMemo(() => agents.agents.filter((a) => !!a.authBroken), [agents]);
 
+  // Self-update awareness (see lib/selfUpdate.mjs). Only ever non-empty when
+  // the running app's own repo is being managed as a project HERE and a merge
+  // just landed on its main branch. Merged into a single state to avoid two
+  // banners competing for the same slot: mismatch wins over refresh/restart
+  // (the working tree can't have moved, so a refresh would be a lie).
+  const [selfUpdate, setSelfUpdate] = useState<SelfUpdateState>({
+    mismatch: null, action: null, installNeeded: false, restartStatus: "idle",
+  });
+  const onAppUpdate = useCallback((ev: { kind: "app" | "restart"; installNeeded: boolean; mismatch: string | null }) => {
+    setSelfUpdate((prev) => {
+      if (ev.mismatch) return { ...prev, mismatch: ev.mismatch };
+      // Escalation-only: a subsequent app-only merge on top of an outstanding
+      // restart shouldn't downgrade the banner back to "just refresh". Same the
+      // other way — an installNeeded that fired once must survive until acted on.
+      const action: SelfUpdateState["action"] =
+        prev.action === "restart" || ev.kind === "restart" ? "restart" : "refresh";
+      return {
+        ...prev,
+        action,
+        installNeeded: prev.installNeeded || ev.installNeeded,
+        // A new update mid-restart cancels the "back — refresh" state so the
+        // banner reflects the fresh work.
+        restartStatus: prev.restartStatus === "restarting" ? "restarting" : "idle",
+      };
+    });
+  }, []);
+  const dismissSelfUpdateMismatch = useCallback(() => {
+    setSelfUpdate((prev) => ({ ...prev, mismatch: null }));
+  }, []);
+  const setSelfUpdateRestartStatus = useCallback((s: SelfUpdateState["restartStatus"]) => {
+    setSelfUpdate((prev) => ({ ...prev, restartStatus: s }));
+  }, []);
+
   // ---------- live task event stream + transcript state ----------
   const { msgsByTask, appendMsg, setAnswerOnMsg } = useTaskStream({
     selTask, selProjRef, agentsRef, setTaskRunning, setTasks, setProjects, loadTasks,
@@ -155,7 +189,7 @@ export function useOrchestrator() {
   // Always-open global lifecycle stream (GET /api/events): keeps spinners,
   // project badges, and the "N need you" pill live for tasks whose transcript
   // stream ISN'T open — only the selected task has one.
-  useGlobalEvents({ selProjRef, setTaskRunning, setTasks, setProjects, loadTasks, reconcileRunning, refreshAgents });
+  useGlobalEvents({ selProjRef, setTaskRunning, setTasks, setProjects, loadTasks, reconcileRunning, refreshAgents, onAppUpdate });
   const messages = selTask ? msgsByTask[selTask] ?? [] : [];
   // No entry yet for the selected task = its SSE snapshot hasn't arrived — the
   // session view shows a transcript skeleton instead of an empty chat flash.
@@ -669,6 +703,7 @@ export function useOrchestrator() {
     modal, setModal, editId, setEditId, deleteId, setDeleteId, view, setView, taskView, setTaskView, projectSort, setProjectSort,
     appearance, setAppearance, appearanceOpen, setAppearanceOpen,
     settings, setSetting, appDefaults, setAppDefault, agents, refreshAgents, brokenAgents,
+    selfUpdate, dismissSelfUpdateMismatch, setSelfUpdateRestartStatus,
     onboarding, wizardOpen, finishWizard, rerunOnboarding, nudge, setNudge, onMerged, onPrCreated,
     layout, setLayout, accessEmail, recaps,
     termOpen, setTermOpen, termMounted, setTermMounted, termHeight, setTermHeight,
