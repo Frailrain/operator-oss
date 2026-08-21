@@ -5,6 +5,7 @@ import { track } from "@/lib/analytics";
 import { hasTurn } from "@/lib/abort";
 import { withTaskLock } from "@/lib/taskLock";
 import { jsonGuard } from "@/lib/apiGuard";
+import { notifySelfMerge } from "@/lib/selfMerge";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
@@ -38,6 +39,11 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
       // aha moment — the last onboarding step. Re-merges don't re-count.
       if (project.seeded && !task.merged_at)
         track("onboarding_step_completed", { step: "tutorial_project", task_id: task.id });
+      // Capture the pre-merge diff base before updateTask overwrites it — the
+      // self-update classifier needs it to compute the file list. mergedSha
+      // is captured too (same reason: the base is about to be reassigned).
+      const fromSha = task.base_sha;
+      const toSha = result.mergedSha ?? "";
       // Record the merge and advance the diff base to the merged tip so a later
       // round in the same task shows only changes made after this merge. Status
       // is deliberately NOT changed — merging is a git action, not a declaration
@@ -55,6 +61,12 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
           project_id: project.id, task_id: id, agent: task.agent,
           additions: result.additions ?? 0, deletions: result.deletions ?? 0,
         });
+      // Self-update awareness: if this project IS the running app, classify
+      // what just landed and publish a workspace-level banner event. No-op on
+      // every non-self merge. Fire-and-forget — the merge already succeeded,
+      // and a classification failure must not turn a 200 into an error.
+      if (!result.alreadyMerged)
+        void notifySelfMerge({ project, taskId: id, fromSha, toSha });
     }
     return NextResponse.json(result, { status: result.ok ? 200 : 409 });
   }));

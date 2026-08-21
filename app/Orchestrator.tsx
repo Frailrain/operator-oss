@@ -19,6 +19,7 @@ import { clientFeatures } from "@/lib/features";
 import { NewTaskModal, EditTaskModal, DeleteTaskModal, ContextModal, NewProjectModal, SessionsModal, ImportFolderModal } from "./orchestrator/modals";
 import { OnboardingWizard } from "./orchestrator/OnboardingWizard";
 import { AgentNudge, AgentAuthBanner } from "./orchestrator/AgentConnect";
+import { SelfUpdateBanner, useSelfRestart } from "./orchestrator/SelfUpdateBanner";
 import { WelcomeCoach, WelcomeNudge } from "./orchestrator/Welcome";
 import { NeedsYouMenu } from "./orchestrator/NeedsYouMenu";
 import { CommandPalette, type PaletteCommand } from "./orchestrator/CommandPalette";
@@ -104,6 +105,20 @@ export default function Orchestrator() {
   // Drop the open flag if the pill itself disappears (count → 0), so it doesn't
   // silently re-open when a task next starts waiting.
   useEffect(() => { if (o.needsYouTotal === 0) setNeedsYouOpen(false); }, [o.needsYouTotal]);
+
+  // Self-restart: POST /api/instance/self-restart, flip the banner to
+  // "restarting…", poll a lightweight liveness endpoint, then show
+  // "back — refresh". Wrapped here so the polling lifecycle can hang off
+  // the Orchestrator component (it unmounts on nav; the hook auto-cancels).
+  const onSelfRestart = useSelfRestart({
+    installNeeded: o.selfUpdate.installNeeded,
+    onRestarting: () => o.setSelfUpdateRestartStatus("restarting"),
+    onReady: () => o.setSelfUpdateRestartStatus("ready"),
+    onFailed: (msg) => {
+      console.warn(`[self-restart] ${msg}`);
+      o.setSelfUpdateRestartStatus("idle");
+    },
+  });
 
   // ⌘K / Ctrl-K command palette. Same flag as the top-bar omni button, so
   // re-enabling the feature turns on both the visual affordance and the shortcut.
@@ -464,6 +479,17 @@ export default function Orchestrator() {
           is true for every project, so it lives above the whole workspace rather
           than inside the task that happened to hit it first. */}
       <AgentAuthBanner broken={o.brokenAgents} onReconnect={() => openSettings("agents")} />
+
+      {/* Self-update strip: a merge on the running app's own repo just landed.
+          See lib/selfUpdate.mjs — dev HMR handles the server side of app/lib
+          edits, but the browser needs a refresh to load new chunks, and
+          entrypoint / manifest / lockfile edits need a full process restart. */}
+      <SelfUpdateBanner
+        state={o.selfUpdate}
+        onDismissMismatch={o.dismissSelfUpdateMismatch}
+        onRefresh={() => window.location.reload()}
+        onRestart={onSelfRestart}
+      />
 
       <div className={`body${isMobile ? " mobile" : ""}`}>
         {o.bootError ? (

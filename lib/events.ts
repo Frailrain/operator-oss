@@ -19,7 +19,17 @@ import type { AgentAuthEvent, GlobalTaskEvent, TaskStreamEvent } from "./types";
 // the usual re-read-the-task enrichment (GET /api/events) is impossible.
 export type TaskMutationEvent =
   | { type: "task_updated" }
-  | { type: "task_deleted"; projectId: string; awaiting_count: number; awaiting_since: number };
+  | { type: "task_deleted"; projectId: string; awaiting_count: number; awaiting_since: number }
+  // A merge on the SELF project (the running app's own repo) just landed
+  // something on main. See lib/selfUpdate.mjs — kind tells the client whether
+  // dev HMR will pick it up (refresh) or the process must be replaced
+  // (restart); installNeeded is set when the lockfile was among the changed
+  // files. `mismatch` is set to the served branch name when the running
+  // checkout isn't on main — the merge happened but nothing about this
+  // process's tree changed, so the user won't see the update here until they
+  // check out main. Task-keyed on the bus (task_id of the merge), but a
+  // workspace-level signal in meaning: any tab open to any project shows it.
+  | { type: "app_update"; kind: "app" | "restart"; installNeeded: boolean; mismatch: string | null };
 
 /** Everything a global listener can see: turn events plus route mutations. */
 export type BusEvent = TaskStreamEvent | TaskMutationEvent;
@@ -44,7 +54,17 @@ export type TaskDeletedWireEvent = {
    */
   awaiting_since: number;
 };
-export type GlobalWireEvent = GlobalTaskWireEvent | TaskDeletedWireEvent | AgentAuthEvent;
+// Self-update signal on the wire — a merge on the running app's own repo
+// just landed something on main. Task id is dropped (workspace-level signal;
+// any tab shows it) so the shape stays uniform whether the receiver is the
+// tab that clicked Merge or a sibling with a different project selected.
+export type AppUpdateWireEvent = {
+  type: "app_update";
+  kind: "app" | "restart";
+  installNeeded: boolean;
+  mismatch: string | null;
+};
+export type GlobalWireEvent = GlobalTaskWireEvent | TaskDeletedWireEvent | AgentAuthEvent | AppUpdateWireEvent;
 
 type Listener = (ev: TaskStreamEvent) => void;
 type GlobalListener = (taskId: string, ev: BusEvent) => void;

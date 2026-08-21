@@ -195,6 +195,21 @@ button{font-family:inherit;color:inherit;cursor:pointer;border:none;background:n
 .auth-banner .ab-spacer{flex:1;}
 .auth-banner .btn{flex:0 0 auto;}
 
+/* Self-update strip: a merge on the app's own repo just landed. The default
+   (accent) tone is used for the refresh/restart nudges; .su-warn recolors it
+   for the branch-mismatch case; .su-ok for the "back — refresh" confirmation.
+   Same slot as the auth banner — both can appear stacked. Kept minimal on
+   purpose: this is the first generic notification surface, and the pattern
+   we're setting here is what future toasts should follow. */
+.su-banner{flex:0 0 auto;display:flex;align-items:center;gap:10px;padding:9px 16px;font-size:12.5px;color:var(--ink);background:var(--accent-soft);border-bottom:1px solid var(--accent);z-index:29;}
+.su-banner.su-warn{color:var(--red);background:var(--red-soft);border-bottom-color:var(--red);}
+.su-banner.su-ok{color:var(--green,var(--ink));background:var(--accent-soft);border-bottom-color:var(--accent);}
+.su-banner .su-ic{display:grid;place-items:center;flex:0 0 auto;}
+.su-banner .su-msg{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.su-banner .su-msg b{font-weight:700;}
+.su-banner .su-spacer{flex:1;}
+.su-banner .btn{flex:0 0 auto;}
+
 .body{flex:1;display:flex;min-height:0;}
 
 /* ============================== columns ============================== */

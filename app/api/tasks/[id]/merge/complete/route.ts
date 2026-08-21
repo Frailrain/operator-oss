@@ -4,6 +4,7 @@ import { completeWorktreeMerge } from "@/lib/git";
 import { hasTurn } from "@/lib/abort";
 import { withTaskLock } from "@/lib/taskLock";
 import { jsonGuard } from "@/lib/apiGuard";
+import { notifySelfMerge } from "@/lib/selfMerge";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
@@ -33,6 +34,10 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
     });
 
     if (result.ok) {
+      // Capture the pre-merge diff base for self-update classification (see
+      // merge/route.ts) before updateTask overwrites it.
+      const fromSha = task.base_sha;
+      const toSha = result.mergedSha ?? "";
       // Record the merge and advance the diff base — but do NOT change status.
       // Merging (even after resolving conflicts) is a git action, not a sign the
       // task is finished; the user owns the "done" status and sets it manually.
@@ -46,6 +51,8 @@ export async function POST(_req: Request, { params }: { params: Promise<{ id: st
           project_id: project.id, task_id: id, agent: task.agent,
           additions: result.additions ?? 0, deletions: result.deletions ?? 0,
         });
+      if (!result.alreadyMerged)
+        void notifySelfMerge({ project, taskId: id, fromSha, toSha });
     }
     return NextResponse.json(result, { status: result.ok ? 200 : 409 });
   }));

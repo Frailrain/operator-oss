@@ -90,7 +90,7 @@ COPY --from=build --chown=root:root /app/server.js /app/pty-server.js /app/next.
 # lib/auth/origin.mjs -> lib/cf-access.mjs;
 # lib/service-router.mjs -> lib/service-host.mjs; lib/env-keys.mjs (also
 # imported by pty-server.js) stands alone.
-COPY --from=build --chown=root:root /app/lib/cf-access.mjs /app/lib/service-router.mjs /app/lib/service-host.mjs /app/lib/env-keys.mjs ./lib/
+COPY --from=build --chown=root:root /app/lib/cf-access.mjs /app/lib/service-router.mjs /app/lib/service-host.mjs /app/lib/env-keys.mjs /app/lib/selfUpdate.mjs ./lib/
 COPY --from=build --chown=root:root /app/lib/auth ./lib/auth
 # The stdio MCP bridge the non-Claude drivers spawn per turn (node scripts/orch-mcp.mjs)
 # and its shared tool defs — plain-Node .mjs the build output doesn't bundle, so
