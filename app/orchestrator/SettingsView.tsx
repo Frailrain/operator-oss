@@ -163,7 +163,7 @@ export function SettingsView({ settings, setSetting, appDefaults, setAppDefault,
   const multiAgent = agents.agents.length > 1;
   // Any server-backed run default set (agent-scoped, legacy, or default_agent)
   // means we're off the built-in defaults.
-  const hasRunDefault = Object.keys(appDefaults).some((k) => k.startsWith("default_") || k === "utility_agent");
+  const hasRunDefault = Object.keys(appDefaults).some((k) => k.startsWith("default_") || k === "utility_agent" || k.startsWith("auto_prune_"));
   const isDefault = settings.clearThresholdPct === DEFAULT_SETTINGS.clearThresholdPct
     && settings.clearThresholdTokens === DEFAULT_SETTINGS.clearThresholdTokens
     && !hasRunDefault;
@@ -316,7 +316,7 @@ export function SettingsView({ settings, setSetting, appDefaults, setAppDefault,
               </>
             )}
             {section === "agents" && <AgentsSection defaultAgent="claude" onChanged={onAgentsRefresh} />}
-            {section === "storage" && <WorktreePrune />}
+            {section === "storage" && <WorktreePrune appDefaults={appDefaults} setAppDefault={setAppDefault} />}
             {section === "github" && <GitHubSettings />}
             {section === "account" && <AccountSection />}
             {section === "setup" && (
