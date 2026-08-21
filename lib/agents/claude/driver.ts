@@ -152,9 +152,10 @@ async function* runTurn(
   // Resolve the run controls with a two-level fallback: the task's own choice wins;
   // when it's null ("Default"), inherit the app-level default set in Settings; when
   // that's also unset, fall through to Claude Code's built-in (no thinking override,
-  // bypassPermissions).
+  // bypassPermissions, CLI's own default model).
   // App defaults are agent-scoped ("default_reasoning:<agent>"), falling back to
   // the legacy un-suffixed key so pre-existing settings still apply.
+  const model = task.model ?? getSetting(`default_model:${task.agent}`) ?? getSetting("default_model");
   const reasoning = task.reasoning ?? getSetting(`default_reasoning:${task.agent}`) ?? getSetting("default_reasoning");
   const permission = task.permission_mode ?? getSetting(`default_permission_mode:${task.agent}`) ?? getSetting("default_permission_mode");
 
@@ -175,9 +176,9 @@ async function* runTurn(
       // (non-git projects, or worktree creation skipped).
       cwd: task.worktree_path || project.repo_path || process.cwd(),
       resume: task.session_id ?? undefined,
-      // Per-task model selection ("opus"/"sonnet"/"haiku" alias). Omit to inherit
-      // Claude Code's default model.
-      ...(task.model ? { model: task.model } : {}),
+      // Per-task model selection ("opus"/"sonnet"/"haiku" alias), falling back
+      // to the app-level Settings default. Omit to inherit Claude Code's default.
+      ...(model ? { model } : {}),
       // Reasoning preset → thinking budget + effort (Off/Think/Think hard/Ultrathink).
       // Omitted keys leave Claude Code's default thinking.
       ...reasoningOptions(reasoning),

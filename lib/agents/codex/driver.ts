@@ -112,21 +112,23 @@ async function* runTurn(
   abortController?: AbortController
 ): AsyncGenerator<StreamEvent> {
   let sessionId: string | null = task.session_id;
-  // The model the turn effectively runs: the task's choice, else the CLI's
-  // default (codex emits no model event of its own, so this resolved value is
-  // the best truth available). It prices the cost estimate and is reported as
-  // a `model` event so the badge + Insights provider panel populate. When the
-  // task didn't choose, we still OMIT the model override below — a user's
-  // ~/.codex/config.toml default keeps winning — so the resolved value is an
-  // assumption in that edge case, consistent with the estimated-cost framing.
-  const model = resolveCodexModel(task.model);
-  const state = newState(model);
 
   // Fallback (task choice → agent-scoped app default → legacy default → codex
   // built-in), matching the Claude driver.
+  const modelChoice = task.model ?? getSetting(`default_model:${task.agent}`) ?? getSetting("default_model");
   const reasoning = task.reasoning ?? getSetting(`default_reasoning:${task.agent}`) ?? getSetting("default_reasoning");
   const permission = task.permission_mode ?? getSetting(`default_permission_mode:${task.agent}`) ?? getSetting("default_permission_mode");
   const controls = runControls(permission);
+
+  // The model the turn effectively runs: the resolved choice, else the CLI's
+  // default (codex emits no model event of its own, so this resolved value is
+  // the best truth available). It prices the cost estimate and is reported as
+  // a `model` event so the badge + Insights provider panel populate. When the
+  // choice is null we still OMIT the model override below — a user's
+  // ~/.codex/config.toml default keeps winning — so the resolved value is an
+  // assumption in that edge case, consistent with the estimated-cost framing.
+  const model = resolveCodexModel(modelChoice);
+  const state = newState(model);
 
   const threadOptions: ThreadOptions = {
     // Prefer the task's isolated worktree; fall back to the shared repo path.
@@ -137,7 +139,7 @@ async function* runTurn(
     sandboxMode: controls.sandboxMode,
     approvalPolicy: controls.approvalPolicy,
     networkAccessEnabled: controls.networkAccessEnabled,
-    ...(task.model ? { model: task.model } : {}),
+    ...(modelChoice ? { model: modelChoice } : {}),
     ...reasoningEffort(reasoning),
   };
 
