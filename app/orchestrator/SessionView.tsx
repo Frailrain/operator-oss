@@ -4,11 +4,11 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import type { Status, Priority, ToolData, AskQuestion, AskAnswers } from "@/lib/types";
 import { Icon } from "../icons";
 import TaskChanges, { type ResolveResult } from "../TaskChanges";
-import { fmtTokens, fmtCost, modelLabel, isAwaiting, buildSessions, usageSplit, costDisplay, usageTooltip } from "./format";
+import { fmtTokens, fmtCost, fmtJobCost, modelLabel, isAwaiting, buildSessions, usageSplit, costDisplay, usageTooltip } from "./format";
 import {
   SLABEL, SSUB, AWAIT_LABEL, STATUSES, PLABEL, PRIORITIES,
   modelOptions, reasoningOptions, permissionOptions, RAIL_W,
-  type ProjectRow, type TaskRow, type Msg, type SyncStatusResp, type AgentsBundle,
+  type ProjectRow, type TaskRow, type Msg, type SyncStatusResp, type AgentsBundle, type InternalUsageEstimate,
 } from "./types";
 import { capsFor, agentLabel, findAgent } from "./agents";
 import { StatusDot, Avatar, Popover, AgentBadge, ProjectAvatar, Skel } from "./shared";
@@ -16,6 +16,7 @@ import { MessageView, SessionBreak } from "./Transcript";
 import { Composer } from "./Composer";
 import { SessionRail } from "./SessionRail";
 import { ColResize, ColRail } from "./Layout";
+import { jget } from "./api";
 
 // Non-blocking banner shown when a reopened task's worktree is behind its base
 // branch. Computed (read-only) on open; the actual git op fires only when the user
@@ -77,9 +78,10 @@ function SyncBanner({ taskId, running, onResolveWithAI, onSwitchToChat }: {
   );
 }
 
-function TaskHero({ task, project, onStart, onEdit, running, blockedBy }: { task: TaskRow; project: ProjectRow; onStart: () => void; onEdit: () => void; running: boolean; blockedBy?: string[] }) {
+function TaskHero({ task, project, onStart, onEdit, onSetSendContext, running, blockedBy }: { task: TaskRow; project: ProjectRow; onStart: () => void; onEdit: () => void; onSetSendContext: (v: boolean) => void; running: boolean; blockedBy?: string[] }) {
   const carried = task.generation > 1;
   const blocked = !!blockedBy?.length && !task.started;
+  const sendContext = task.send_context !== 0;
   const statusLine = carried ? "Fresh window · summary carried" : `${SLABEL[task.status]} · no session yet`;
   return (
     <div className="hero">
@@ -90,18 +92,27 @@ function TaskHero({ task, project, onStart, onEdit, running, blockedBy }: { task
       <div className="h-prompt">
         <div className="hp-h">Initial prompt the agent will receive</div>
         <div className="hp-b">
-          <span className="ctx-pre">↳ {project.name} project context{carried ? " + previous session summary" : ""} (auto-prepended)</span>
+          <span className="ctx-pre">↳ {sendContext ? `${project.name} project context` : "task details only"}{carried ? " + previous session summary" : ""} (auto-prepended)</span>
           <strong>{task.title}.</strong> {task.description}
         </div>
       </div>
-      {blocked && (
+      <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5, color: "var(--ink-2)", cursor: running ? "not-allowed" : "pointer" }}
+        title="Uncheck to start without the saved project context. Task details and orchestrator tools are always included.">
+        <input type="checkbox" checked={sendContext} disabled={running} onChange={(e) => onSetSendContext(e.target.checked)} />
+        Send saved project context to the agent
+      </label>
+      {blocked && (task.auto_start ? (
+        <div className="hero-blocked auto" title={`Starts automatically once done: ${blockedBy!.join(", ")}`}>
+          {Icon.bolt()} Queued — starts automatically once {blockedBy!.length === 1 ? <strong>{blockedBy![0]}</strong> : `${blockedBy!.length} tasks`} {blockedBy!.length === 1 ? "is" : "are"} done. Edit the task to change this.
+        </div>
+      ) : (
         <div className="hero-blocked" title={`Blocked until done: ${blockedBy!.join(", ")}`}>
           {Icon.lock()} Blocked until {blockedBy!.length === 1 ? <strong>{blockedBy![0]}</strong> : `${blockedBy!.length} tasks`} {blockedBy!.length === 1 ? "is" : "are"} done. Edit the task to change its dependencies.
         </div>
-      )}
+      ))}
       <div style={{ display: "flex", gap: 10 }}>
         <button className="btn btn-accent" style={{ height: 38, padding: "0 20px", fontSize: 14 }} onClick={onStart} disabled={running || blocked} title={blocked ? `Blocked until done: ${blockedBy!.join(", ")}` : undefined}>
-          {Icon.play()} {running ? "Starting…" : blocked ? "Blocked" : "Start session"}
+          {Icon.play()} {running ? "Starting…" : blocked ? (task.auto_start ? "Queued" : "Blocked") : "Start session"}
         </button>
         <button className="btn btn-line" style={{ height: 38, padding: "0 16px", fontSize: 14 }} onClick={onEdit} disabled={running} title="Edit title & description before starting">
           {Icon.edit()} Edit
@@ -121,14 +132,16 @@ function useStableHandler<A extends unknown[]>(fn?: (...args: A) => void): (...a
   return useCallback((...args: A) => { ref.current?.(...args); }, []);
 }
 
-export function SessionView({ project, task, agents, messages, running, blockedBy, transcriptLoading, onSend, onStart, onStop, onClear, onEdit, onDelete, onReconnect, onSetStatus, onSetPriority, onSetModel, onSetReasoning, onSetPermission, onResolveWithAI, onMerged, onPrCreated, onAnswer, onCancelQueued, onBack, mobile, railW, onRailWidth, onRailReset, railCollapsed, onRailCollapse, onRailExpand }: {
+export function SessionView({ project, task, agents, messages, running, blockedBy, transcriptLoading, onSend, onStart, onStop, onClear, clearConfirming, onConfirmClear, onCancelClear, onEdit, onDelete, onReconnect, onSetStatus, onSetPriority, onSetModel, onSetReasoning, onSetPermission, onSetSendContext, onResolveWithAI, onMerged, onPrCreated, onAnswer, onCancelQueued, onBack, mobile, railW, onRailWidth, onRailReset, railCollapsed, onRailCollapse, onRailExpand }: {
   project: ProjectRow; task: TaskRow; agents: AgentsBundle; messages: Msg[]; running: boolean; blockedBy?: string[]; transcriptLoading?: boolean;
   onSend: (t: string) => void; onStart: () => void; onStop: () => void; onClear: () => void; onEdit: () => void;
   onDelete: (id: string) => void;
+  clearConfirming?: boolean; onConfirmClear?: () => void; onCancelClear?: () => void;
   // Deep-link to Settings → Agents, for the transcript's "your login died" recovery button.
   onReconnect?: () => void;
   onSetStatus: (s: Status) => void; onSetPriority: (p: Priority) => void; onSetModel: (m: string | null) => void;
   onSetReasoning: (r: string | null) => void; onSetPermission: (p: string | null) => void;
+  onSetSendContext: (v: boolean) => void;
   onResolveWithAI: (taskId: string) => Promise<ResolveResult>;
   onMerged?: () => void;
   onPrCreated?: (url: string) => void;
@@ -142,9 +155,11 @@ export function SessionView({ project, task, agents, messages, running, blockedB
   const [statusOpen, setStatusOpen] = useState(false);
   const [priOpen, setPriOpen] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
+  const [customModel, setCustomModel] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [view, setView] = useState<"chat" | "changes">("chat");
+  const [clearEstimate, setClearEstimate] = useState<InternalUsageEstimate | null>(null);
   const sessions = useMemo(() => buildSessions(messages), [messages]);
   const hasSession = task.started === 1 || messages.length > 0;
   const awaiting = isAwaiting(task);
@@ -152,10 +167,31 @@ export function SessionView({ project, task, agents, messages, running, blockedB
   const stableCancelQueued = useStableHandler(onCancelQueued);
   const stableClear = useStableHandler(onClear);
   const stableReconnect = useStableHandler(onReconnect);
+  // Retry for an approval-blocked failure (Transcript's APPROVAL_BLOCKED_NOTICE
+  // branch): resend the user message that preceded the failure line — the Codex
+  // driver has since negotiated a working approval policy, so the same message
+  // goes through on the second attempt. Resolved at click time so the memoized
+  // MessageView never needs the surrounding messages.
+  const stableRetry = useStableHandler((msgId: string) => {
+    const at = messages.findIndex((m) => m.id === msgId);
+    for (let j = (at === -1 ? messages.length : at) - 1; j >= 0; j--) {
+      if (messages[j].role === "user") { onSend(messages[j].content); return; }
+    }
+  });
+  useEffect(() => {
+    if (!clearConfirming) { setClearEstimate(null); return; }
+    let alive = true;
+    jget<{ estimate: InternalUsageEstimate | null }>(`/api/tasks/${task.id}/clear`)
+      .then((r) => { if (alive) setClearEstimate(r.estimate); })
+      .catch(() => { if (alive) setClearEstimate(null); });
+    return () => { alive = false; };
+  }, [clearConfirming, task.id]);
   // Run-control pickers + feature gates come from this task's agent capabilities,
   // never a hardcoded list — so the options always match the agent it runs under.
   const caps = capsFor(agents, task.agent);
   const models = modelOptions(caps);
+  const configuredModelLabel = models.find((m) => m.value === task.model)?.label
+    ?? (task.model ? modelLabel(task.model, caps) : "Default");
   const reasoningOpts = reasoningOptions(caps);
   const permissionOpts = permissionOptions(caps);
   // Usage chip: tokens split into fresh work vs re-read cache (the raw total is
@@ -262,7 +298,7 @@ export function SessionView({ project, task, agents, messages, running, blockedB
                 const prev = s.messages[mi - 1];
                 // collapse the repeated "Claude Code" header across an assistant run (text → tool → text)
                 const hideWho = m.role === "assistant" && !!prev && (prev.role === "assistant" || prev.role === "tool");
-                return <MessageView key={m.id} m={m} initial={mi === 0 && m.role === "user"} hideWho={hideWho} running={running} agent={task.agent} agentLabel={agentLabel(agents, task.agent)} onAnswer={stableAnswer} onCancelQueued={stableCancelQueued} onClear={stableClear} onReconnect={stableReconnect} />;
+                return <MessageView key={m.id} m={m} initial={mi === 0 && m.role === "user"} hideWho={hideWho} running={running} agent={task.agent} agentLabel={agentLabel(agents, task.agent)} onAnswer={stableAnswer} onCancelQueued={stableCancelQueued} onClear={stableClear} onReconnect={stableReconnect} onRetry={stableRetry} />;
               })}
             </div>
           ))}
@@ -303,7 +339,10 @@ export function SessionView({ project, task, agents, messages, running, blockedB
               <span className="pic" style={{ width: 16, height: 16, borderRadius: 5, background: project.color, display: "grid", placeItems: "center", color: "#fff", fontSize: 9, fontWeight: 700, overflow: "hidden" }}><ProjectAvatar project={project} /></span>
               {project.name} <span className="sep">/</span> task
             </div>
-            <div className="sh-title">{task.title}</div>
+            <div className="sh-title">
+              <span className="sht-text" title={task.title}>{task.title}</span>
+              <button className="icon-btn sh-edit" title="View & edit task details" aria-label="View & edit task details" onClick={onEdit}>{Icon.edit()}</button>
+            </div>
           </div>
           <div className="sh-tools">
             {task.pr_url && (
@@ -328,14 +367,14 @@ export function SessionView({ project, task, agents, messages, running, blockedB
             <div style={{ position: "relative" }}>
               <button className="status-ctl" title={`Model this task's ${agentLabel(agents, task.agent)} session uses`} onClick={(e) => { e.stopPropagation(); setModelOpen((o) => !o); setStatusOpen(false); setPriOpen(false); setSettingsOpen(false); }}>
                 {Icon.spark()}
-                <span className="cv">{models.find((m) => m.value === task.model)?.label ?? "Default"}</span>
+                <span className="cv" title={task.model ?? "Inherit the agent default"}>{configuredModelLabel}</span>
                 {task.resolved_model && <span className="model-badge" title={`Last ran on ${task.resolved_model}`}>{modelLabel(task.resolved_model, caps)}</span>}
                 {Icon.chevDown()}
               </button>
               {modelOpen && (
                 <Popover onClose={() => setModelOpen(false)}>
                   {models.map((m, i) => (
-                    <Fragment key={m.label}>
+                    <Fragment key={m.value ?? "default"}>
                       {/* Section header whenever the group changes — Claude Code's
                           list runs to a dozen-plus pins, so it needs the structure. */}
                       {m.group && m.group !== models[i - 1]?.group && <div className="pop-sec">{m.group}</div>}
@@ -345,6 +384,31 @@ export function SessionView({ project, task, agents, messages, running, blockedB
                       </div>
                     </Fragment>
                   ))}
+                  {caps?.supportsCustomModels && (
+                    <form className="pop-custom-model" onSubmit={(e) => {
+                      e.preventDefault();
+                      const value = customModel.trim();
+                      if (!value) return;
+                      onSetModel(value);
+                      setCustomModel("");
+                      setModelOpen(false);
+                    }}>
+                      <div className="pop-sec">Custom model</div>
+                      <div className="pop-custom-row">
+                        <input
+                          className="ctx-mono"
+                          value={customModel}
+                          onChange={(e) => setCustomModel(e.target.value)}
+                          placeholder="model ID or inference-profile ARN"
+                          aria-label="Custom model ID"
+                        />
+                        <button className="btn btn-sm btn-accent" type="submit" disabled={!customModel.trim()}>Use</button>
+                      </div>
+                      {task.model && !models.some((m) => m.value === task.model) && (
+                        <div className="pi-sub" title={task.model}>Current: {task.model}</div>
+                      )}
+                    </form>
+                  )}
                 </Popover>
               )}
             </div>
@@ -447,8 +511,18 @@ export function SessionView({ project, task, agents, messages, running, blockedB
           <SyncBanner taskId={task.id} running={running} onResolveWithAI={onResolveWithAI} onSwitchToChat={() => setView("chat")} />
         )}
 
+        {clearConfirming && (
+          <div className="clear-confirm">
+            <span>Save a summary and start a fresh context?</span>
+            {clearEstimate && <span className="job-cost-hint">Estimated to use {fmtJobCost(clearEstimate)}</span>}
+            <span className="spacer" />
+            <button className="btn btn-ghost btn-sm" onClick={onCancelClear}>Cancel</button>
+            <button className="btn btn-accent btn-sm" onClick={onConfirmClear}>{Icon.clear()} Confirm /clear</button>
+          </div>
+        )}
+
         {!hasSession ? (
-          <TaskHero task={task} project={project} onStart={onStart} onEdit={onEdit} running={running} blockedBy={blockedBy} />
+          <TaskHero task={task} project={project} onStart={onStart} onEdit={onEdit} onSetSendContext={onSetSendContext} running={running} blockedBy={blockedBy} />
         ) : !mobile ? (
           // Desktop: transcript beside the DIFF / PREVIEW / CONTEXT rail. The
           // zero-width seam between them holds the drag handle (a 0px grid track),

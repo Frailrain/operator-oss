@@ -1,6 +1,6 @@
 // Pure formatting + derivation helpers shared across the orchestrator modules.
 import type { AskQuestion, AskAnswers } from "@/lib/types";
-import type { Msg, TaskRow, AgentCapabilities, AgentInfo, ProjectRow, ProjectSort } from "./types";
+import type { Msg, TaskRow, AgentCapabilities, AgentInfo, ProjectRow, ProjectSort, InternalUsageEstimate } from "./types";
 
 // Order the projects rail per the chosen mode. Pure and unit-tested — the
 // control itself lives in ProjectsColumn. `manual` preserves the server's
@@ -110,6 +110,11 @@ export function fmtCost(n: number): string {
   return `$${n < 1 ? n.toFixed(3) : n.toFixed(2)}`;
 }
 
+export function fmtJobCost(e: InternalUsageEstimate): string {
+  const cost = e.cost_usd <= 0 ? "$0.00" : e.cost_usd < 0.01 ? "<$0.01" : `$${e.cost_usd.toFixed(2)}`;
+  return `~${fmtTokens(e.tokens)} tokens (~${cost})`;
+}
+
 // ---------- the usage chip (tokens + cost, honestly) ----------
 
 // A task's cumulative tokens split by what they actually represent. The raw
@@ -160,16 +165,19 @@ export function costDisplay(agent: AgentInfo | undefined): CostDisplay {
   const estimated = caps?.costIsEstimated === true;
   const show = caps?.reportsCostUsd !== false || estimated;
   const subscription = agent?.account?.method === "subscription";
+  const bedrock = agent?.account?.method === "bedrock";
   const plan = agent?.account?.plan;
   // "Max"/"Pro"/"ChatGPT Plus" → "your Max plan"; unknown/"API" → "your plan".
   const planName = plan && !/^api$/i.test(plan) ? `your ${plan} plan` : "your plan";
   const source = estimated ? "estimated from token counts × published API prices" : "API-price equivalent";
-  const note = subscription
+  const note = bedrock
+    ? "estimated by Claude Code from token usage and published prices; your AWS bill is authoritative"
+    : subscription
     ? `${source}: this ran on ${planName} login, so it draws on plan quota, not a bill`
     : estimated
       ? source
       : "";
-  return { show, approx: subscription || estimated, note };
+  return { show, approx: subscription || bedrock || estimated, note };
 }
 
 // The usage chip's tooltip: the full breakdown the compact chip can't fit, one
@@ -202,6 +210,9 @@ export function contextWindowOf(model: string | null | undefined, caps?: AgentCa
   if (model) {
     const hit = models.find((m) => m.value === model);
     if (hit) return hit.contextWindow;
+    const id = model.toLowerCase();
+    if (id.includes("[1m]") || id.includes("claude-sonnet-5") || id.includes("claude-fable-5")) return 1_000_000;
+    return DEFAULT_CONTEXT_WINDOW;
   }
   // Default (null) model → the driver picks its own; approximate with the widest
   // window it offers so the gauge doesn't over-report fullness.
@@ -247,6 +258,16 @@ export function formatAnswersText(questions: AskQuestion[], answers: AskAnswers)
     return `- ${q.header || q.question}: ${picked.length ? picked.join(", ") : "(no selection)"}`;
   });
   return `Answering your question${questions.length > 1 ? "s" : ""}:\n${lines.join("\n")}`;
+}
+// Absolute wall-clock stamp for a transcript message ("3:42 PM", locale-aware).
+// Messages from an earlier day prefix the date, so a task resumed days later
+// still reads right. Absolute on purpose: MessageView is memoized, so a
+// relative "2m ago" would freeze at whatever it said when the row rendered.
+export function clockTime(ts: number): string {
+  const d = new Date(ts);
+  const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  if (d.toDateString() === new Date().toDateString()) return time;
+  return `${d.toLocaleDateString([], { month: "short", day: "numeric" })}, ${time}`;
 }
 export function relTime(ts: number): string {
   const d = Date.now() - ts;

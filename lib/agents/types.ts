@@ -6,7 +6,7 @@
 // flow — the same swappable-seam pattern as lib/billing/ and
 // lib/control-plane/provisioner/.
 
-import type { Project, Task, StreamEvent } from "../types";
+import type { Project, Task, StreamEvent, TurnUsage } from "../types";
 
 export type { StreamEvent };
 
@@ -57,6 +57,10 @@ export interface AgentCapabilities {
   costIsEstimated: boolean;
   /** Turns can resume a prior session/thread id (tasks.session_id). */
   supportsResume: boolean;
+  /** The driver accepts a user-supplied model id in addition to its catalog. */
+  supportsCustomModels?: boolean;
+  /** Claude Code can use Amazon Bedrock instead of Anthropic-hosted auth. */
+  supportsBedrock?: boolean;
   /**
    * Placeholder for the "I have an API key instead" field, e.g. "sk-ant-…".
    * null = this agent has no per-token API-key path (subscription login only),
@@ -80,6 +84,8 @@ export interface AgentAuthStatus {
   email: string | null;
   plan: string | null;
   error: string | null;
+  /** Underlying API provider when the CLI reports it (for example "bedrock"). */
+  provider?: string | null;
 }
 
 // A headless device-style login in progress (start → awaiting code → success).
@@ -97,6 +103,11 @@ export interface AgentVerifyResult {
   ok: boolean;
   output: string;
   error: string | null;
+}
+
+export interface OneShotResult {
+  text: string;
+  usage?: TurnUsage;
 }
 
 /**
@@ -136,6 +147,13 @@ export interface AgentDriver {
   id: string; // persisted in tasks.agent / projects.default_agent
   label: string; // human name, e.g. "Claude Code"
   capabilities: AgentCapabilities;
+  /** Instance-wide provider selected outside Operator, when applicable. */
+  configuredProvider?(): string | null;
+  /** Whether the configured provider's credentials can be refreshed from the
+   *  UI via the login surface (e.g. an AWS SSO device-code flow). Drives the
+   *  refresh button in the connect card and gates POST /api/agents/[id]/login
+   *  when a third-party provider is active. */
+  providerAuthRefreshable?(): boolean;
 
   /**
    * Run one user turn. Resumes task.session_id when set, otherwise starts a
@@ -153,11 +171,11 @@ export interface AgentDriver {
   // project-scoped and run on the utility agent.
 
   /** Condense a session transcript into a handoff note for the /clear flow. */
-  summarizeTranscript?(transcript: string, project: Project): Promise<string>;
+  summarizeTranscript?(transcript: string, project: Project): Promise<OneShotResult>;
   /** Draft a fresh "what we're building" context by exploring the repo (read-only). */
-  draftProjectContext?(project: Project, digest: string): Promise<string>;
+  draftProjectContext?(project: Project, digest: string): Promise<OneShotResult>;
   /** Short "where you left off" recap from a recent-activity digest. */
-  summarizeProjectRecap?(project: Project, digest: string): Promise<string>;
+  summarizeProjectRecap?(project: Project, digest: string): Promise<OneShotResult>;
 
   // ---------- auth (the setup wizard's connect / verify flow) ----------
 

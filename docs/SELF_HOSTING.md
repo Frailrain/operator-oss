@@ -26,6 +26,20 @@ full shell and a `bypassPermissions` agent, so **never expose the port raw**.
 The `claude` CLI works headless: it prints the OAuth URL and accepts a pasted code, and
 the setup wizard drives that flow from the browser.
 
+### Amazon Bedrock
+
+The image also includes the AWS CLI and persists `~/.aws` on the home volume. To use
+Bedrock instead of a Claude subscription, set `CLAUDE_CODE_USE_BEDROCK=1`, configure a
+region, and provide credentials through the AWS default credential chain. A Bedrock API
+key via `AWS_BEARER_TOKEN_BEDROCK` is the simplest headless option; profiles, SSO, and
+temporary access-key credentials are also supported. Restart the container, then open
+Settings → Agents → Amazon Bedrock and run Verify.
+
+Claude provider selection is instance-wide: do not configure Anthropic subscription/API
+credentials and Bedrock credentials in the same Operator instance. Model IDs, cross-region
+inference profile IDs, and application inference-profile ARNs can be entered with
+**Custom model** in a task's model picker.
+
 ## Origin-side auth (Cloudflare Access)
 
 If you front an instance with Cloudflare Access, set `CF_ACCESS_TEAM_DOMAIN` +
@@ -36,9 +50,16 @@ WebSocket upgrade** (`server.js`, in front of the `/pty` terminal proxy). No val
 assertion → 403. [`lib/cf-access.mjs`](../lib/cf-access.mjs) is the single shared
 verifier; the titlebar shows the authenticated email.
 
-Unset (the local default), the app runs open — fine on your own machine, not on a public
-port. The one exception is `SERVICE_TOKEN`: a shared secret letting health probes read
-`GET /api/instance/idle` — and only that route — without an Access JWT
+Unset (the local default), the app has no login, but it still enforces a browser-origin
+boundary: loopback hosts are accepted, cross-site requests are rejected, and `/pty`
+WebSocket upgrades require a matching browser `Origin`. This prevents an unrelated
+website from driving the local shell and blocks DNS-rebinding hostnames. `PUBLIC_BASE_URL`
+is accepted automatically; intentional LAN access must list its exact origin in
+`ORCH_ALLOWED_ORIGINS`. This remains a single-user mode, not authentication — never expose
+it raw to the internet.
+
+The one Access-mode exception is `SERVICE_TOKEN`: a shared secret letting health probes
+read the documented service-token routes without an Access JWT
 (`x-service-token` header).
 
 ## Idle signal
@@ -62,15 +83,17 @@ relocates an instance (fresh container, different user, different ports) with **
 code edits**. [`.env.example`](../.env.example) is the same list in copyable form.
 Export the variables in the environment that launches `npm run dev` / `npm start` —
 `server.js` and `pty-server.js` are plain Node and read them before Next boots, so a
-`.env` file alone doesn't cover `PORT`/`HOSTNAME`/`PTY_*`.
+`.env` file alone doesn't cover `PORT`/`ORCH_HOSTNAME`/`PTY_*`.
 
 | Variable | Default | What it does |
 |-|-|-|
 | `PORT` | `3000` | Port of the single public origin (Next.js + `/pty` proxy) |
-| `HOSTNAME` | `0.0.0.0` | Bind address of the app server |
+| `ORCH_HOSTNAME` | `127.0.0.1` | Bind address of the app server. Loopback by default: a local instance is unauthenticated and hands out a shell, and the origin gate is a header check that a LAN client can forge past, so only the bind closes that. Widen it only behind `CF_ACCESS_*`. Bare `HOSTNAME` is deliberately **not** read — shells and container runtimes inject it. The image sets `ORCH_HOSTNAME=0.0.0.0`, correct inside a container whose port is published on the host's loopback |
 | `PTY_PORT` | `3001` | Port of the node-pty terminal sidecar |
 | `PTY_HOST` | `127.0.0.1` | Bind address of the sidecar **and** the proxy's upstream. Keep it on loopback — the browser never connects directly; `server.js` proxies `/pty` to it |
 | `PUBLIC_BASE_URL` | *(empty)* | The origin users reach the app on (e.g. `https://orch.example.com` behind a tunnel). The client builds its `ws(s)://` terminal URL from it; empty = the browser's own origin, correct for any single-hostname deployment |
+| `ORCH_ALLOWED_ORIGINS` | *(empty)* | Exact comma-separated `http(s)` origins additionally allowed in no-login local mode, for intentional LAN/reverse-proxy access. Loopback origins and `PUBLIC_BASE_URL` are already accepted. This is not a substitute for authentication |
+| `ORCH_PTY_ALLOW_REMOTE` | *(off)* | Set `1` to let the pty sidecar accept off-machine peers. It otherwise requires a loopback peer, since `server.js` proxies to it from the same host — an address check the caller cannot forge, unlike a header. Only for a deliberately split deployment; anything reaching the sidecar gets a shell |
 | `CF_ACCESS_TEAM_DOMAIN` | *(empty)* | Cloudflare Zero Trust team domain (e.g. `your-team.cloudflareaccess.com`); see above |
 | `CF_ACCESS_AUD` | *(empty)* | The Access application's `aud` tag the JWT must carry (comma-separable) |
 | `SERVICE_TOKEN` | *(empty)* | Shared secret for the idle/health route; see above |
@@ -82,6 +105,11 @@ Export the variables in the environment that launches `npm run dev` / `npm start
 | `ORCH_SERVICE_HOSTS` | *(off)* | Set `1` to serve each service on a public hostname `<slug>--<appHost>` with per-service visibility (private / shared link / public). Separate opt-in from the services feature itself; also needs `PUBLIC_BASE_URL` + wildcard DNS/TLS |
 | `ORCH_FEATURE_SERVICES` | `1` (on) | The managed-services feature (Services drawer, supervisor, persisted registry with boot auto-restart + orphan reaping). Set `0` to disable |
 | `CLAUDE_CLI_PATH` | `~/.local/bin/claude` | Path to the logged-in `claude` CLI (pinned because Next's server may run with a trimmed `PATH`) |
+| `CLAUDE_CODE_USE_BEDROCK` | *(off)* | Set `1` to route every Claude turn and utility job through Amazon Bedrock instead of Anthropic |
+| `AWS_REGION` | AWS chain/default | Bedrock region; `AWS_DEFAULT_REGION` and the active AWS profile are also supported by current Claude Code |
+| `AWS_PROFILE` | `default` | AWS profile used by Claude Code; `~/.aws` persists on the container home volume |
+| `AWS_BEARER_TOKEN_BEDROCK` | *(empty)* | Optional Bedrock API key; alternative to profile/access-key credentials |
+| `ANTHROPIC_MODEL` | provider default | Optional default Bedrock model ID or inference-profile ARN; each task can override it |
 | `POSTHOG_KEY` | *(empty)* | PostHog project API key. Set = product analytics on (browser snippet + server events). Empty = fully no-op, nothing is ever sent |
 | `POSTHOG_HOST` | `https://us.i.posthog.com` | PostHog ingest host |
 | `ORCH_ACCOUNT_ID` | *(empty)* | The `distinct_id` analytics events are keyed by. Empty = `self-hosted` |

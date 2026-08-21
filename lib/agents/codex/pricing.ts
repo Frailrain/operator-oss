@@ -16,6 +16,12 @@ import type { TurnUsage } from "../../types";
 // Retired models keep their rows: historical turns still price against the
 // model they actually ran on, even once the picker stops offering it.
 const PRICES: { prefix: string; input: number; cachedInput: number; output: number }[] = [
+  { prefix: "gpt-5.6-sol", input: 5.0, cachedInput: 0.5, output: 30.0 },
+  { prefix: "gpt-5.6-terra", input: 2.0, cachedInput: 0.2, output: 12.0 },
+  { prefix: "gpt-5.6-luna", input: 0.2, cachedInput: 0.02, output: 1.2 },
+  // The bare "gpt-5.6" alias routes to Sol, so it prices as Sol. Must sit
+  // BELOW the suffixed rows — it's a prefix of all three.
+  { prefix: "gpt-5.6", input: 5.0, cachedInput: 0.5, output: 30.0 },
   { prefix: "gpt-5.5", input: 5.0, cachedInput: 0.5, output: 30.0 },
   { prefix: "gpt-5.4-mini", input: 0.75, cachedInput: 0.075, output: 4.5 },
   { prefix: "gpt-5.4", input: 2.5, cachedInput: 0.25, output: 15.0 },
@@ -33,10 +39,11 @@ const PRICES: { prefix: string; input: number; cachedInput: number; output: numb
 // The codex CLI's own default model, assumed when a task doesn't pick one
 // (tasks.model = null → we omit the model override and the CLI runs its
 // default). Used to resolve pricing and the resolved-model badge; bump when
-// upstream changes its default. Verify against the CLI's preset table rather
-// than guessing: the default is the preset the `/model` menu marks "(default)"
-// — equivalently, `priority: 0`.
-export const DEFAULT_CODEX_MODEL = "gpt-5.5";
+// upstream changes its default. Verify rather than guess: it's the
+// lowest-`priority` entry in the catalog embedded in the CLI binary, and can be
+// confirmed end-to-end by running `codex exec` under a scratch CODEX_HOME (no
+// config.toml to override it) and reading the model off the session rollout.
+export const DEFAULT_CODEX_MODEL = "gpt-5.6-sol";
 
 /** The model a codex turn effectively runs: the task's choice, else the CLI default. */
 export function resolveCodexModel(taskModel: string | null | undefined): string {
@@ -44,15 +51,19 @@ export function resolveCodexModel(taskModel: string | null | undefined): string 
 }
 
 /**
- * Estimate the dollar cost of a turn from its token counts. `input_tokens` is
- * the full prompt (cached tokens included, as the API reports it), so cached
- * reads are re-priced at the cached rate rather than double-counted. Unknown
- * models price at the CLI-default family so the estimate degrades gracefully
- * instead of silently reporting $0.
+ * Estimate the dollar cost of a turn from its token counts. Takes the buckets in
+ * the app's DISJOINT form (the shape lib/agents/codex/events.ts emits, matching
+ * Claude's): `input_tokens` is fresh prompt only, cache reads and cache writes
+ * are counted separately. Cache writes bill at the plain input rate (OpenAI adds
+ * no write surcharge); cache reads at the 90%-off rate. Unknown models price at
+ * the CLI-default family so the estimate degrades gracefully instead of silently
+ * reporting $0.
  */
-export function estimateCostUsd(model: string, usage: Pick<TurnUsage, "input_tokens" | "output_tokens" | "cache_read_tokens">): number {
+export function estimateCostUsd(
+  model: string,
+  usage: Pick<TurnUsage, "input_tokens" | "output_tokens" | "cache_read_tokens" | "cache_creation_tokens">
+): number {
   const p = PRICES.find((r) => model.startsWith(r.prefix)) ?? PRICES.find((r) => DEFAULT_CODEX_MODEL.startsWith(r.prefix))!;
-  const cached = Math.min(usage.cache_read_tokens, usage.input_tokens);
-  const fresh = usage.input_tokens - cached;
-  return (fresh * p.input + cached * p.cachedInput + usage.output_tokens * p.output) / 1_000_000;
+  const fresh = Math.max(0, usage.input_tokens) + Math.max(0, usage.cache_creation_tokens);
+  return (fresh * p.input + Math.max(0, usage.cache_read_tokens) * p.cachedInput + usage.output_tokens * p.output) / 1_000_000;
 }
