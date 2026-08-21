@@ -1,6 +1,8 @@
 // Client-side shapes + UI constants shared across the orchestrator modules.
 // Pure data only (no React / no Icon) so any module can import freely.
 import type { Priority, Status } from "@/lib/types";
+import type { InternalUsageEstimate } from "@/lib/internalUsage";
+export type { InternalUsageEstimate };
 
 // ---------- client shapes ----------
 export interface ProjectRow {
@@ -18,6 +20,7 @@ export interface ProjectRow {
   setup_command: string;
   test_command: string;
   default_agent: string; // agent driver new tasks in this project default to (lib/agents/registry.ts)
+  send_context: number; // 1 = new tasks default to sending the saved project context to the agent
   port: number;
   deprecated: number;
   seeded: number; // 1 = built-in "Welcome" tutorial project (coach marks + post-merge nudge)
@@ -38,11 +41,13 @@ export interface TaskRow {
   status: Status;
   suggested: number;
   agent: string; // agent driver this task's sessions run under (lib/agents/); fixed for the task's life
+  send_context: number; // 1 = sessions get the saved project context (seeded from the project setting)
   model: string | null;
   resolved_model: string | null;
   reasoning: string | null; // thinking preset; null = inherit default
   permission_mode: string | null; // run permission; null = bypassPermissions (default)
   session_id: string | null;
+  worktree_path: string; // isolated git worktree this task runs in ("" = not created yet — appears on the first turn)
   pr_url: string; // GitHub PR opened from this task's branch ("" = none yet)
   generation: number;
   started: number;
@@ -54,6 +59,7 @@ export interface TaskRow {
   cache_read_tokens: number; // of that total, context re-read from the prompt cache (~10% of input price)
   cache_creation_tokens: number; // of that total, context written INTO the cache (fresh work)
   depends_on: string[]; // task ids this task is blocked by until they're done
+  auto_start: number; // 1 = start automatically when the last unfinished blocker is marked done
   context_tokens: number; // latest turn's input-side tokens ≈ current context-window occupancy
   context_pct: number; // context_tokens as a percent (0–100) of the model's window
 }
@@ -96,6 +102,7 @@ export interface Msg {
   content: string;
   generation: number;
   toolId?: string; // tool_use id, for merging the tool_result that arrives later
+  ts?: number; // created_at of the persisted row (ms epoch); absent on synthetic ids
 }
 export interface ProjectSession {
   id: string;
@@ -161,6 +168,7 @@ export type ClaudeVerifyT = {
   email: string | null;
   plan: string | null;
   method: string | null;
+  provider?: string | null;
   error: string | null;
 };
 
@@ -171,19 +179,29 @@ export type ClaudeVerifyT = {
 export type AgentCapabilitiesT = {
   apiKeyHint: string | null;
   loginStyle: "paste_code" | "device_code";
+  supportsBedrock?: boolean;
 };
 export type AgentInfoT = {
   id: string;
   label: string;
+  provider?: string | null;
+  // The active provider's credentials can be refreshed from the UI (AWS SSO
+  // device-code flow) — shows the refresh button in the Bedrock connect card.
+  providerRefresh?: boolean;
   capabilities: AgentCapabilitiesT;
   connected: boolean;
-  account: { email: string | null; plan: string | null; method: "subscription" | "api_key" } | null;
+  account: { email: string | null; plan: string | null; method: "subscription" | "api_key" | "bedrock" } | null;
   authBroken?: AgentAuthBrokenT | null;
 };
 // Connected, but its login stopped working mid-flight (see lib/authFailure.ts).
 // `reason` is the provider's own error text; `at` is when it was first seen.
 export type AgentAuthBrokenT = { at: number; reason: string };
-export type AgentsResponseT = { default: string; agents: AgentInfoT[] };
+export type AgentsResponseT = { default: string; agents: AgentInfoT[]; utility?: UtilityAgentT };
+// Which agent actually runs the app's project-scoped internal jobs (recaps,
+// context drafts), resolved connected-first on the server (lib/agents/oneshots).
+// `id: null` = nothing connected; `fallback` = the configured agent isn't
+// connected, so a different one is standing in.
+export type UtilityAgentT = { id: string | null; configured: string; fallback: boolean };
 export type AgentLoginT = ClaudeLoginT & { code?: string | null };
 
 // ---------- status maps (DB status -> design's r/a/g classes + labels) ----------
@@ -211,14 +229,16 @@ export interface AgentCapabilities {
   reportsCostUsd: boolean;    // usage carries a real dollar cost (not just tokens)
   costIsEstimated: boolean;   // cost is estimated from tokens × API prices — show with ~
   supportsResume: boolean;    // turns can resume a prior session/thread id
+  supportsCustomModels?: boolean;
+  supportsBedrock?: boolean;
 }
 // How this agent is signed in. "subscription" (a Max/Pro or ChatGPT login) means
 // turns draw on plan quota and cost no marginal money, so a dollar figure is an
 // API-PRICE EQUIVALENT rather than a charge; "api_key" means it really is billed.
 // Mirrors lib/agents/connections.ts AgentConnection; null when not connected.
-export interface AgentAccount { email: string | null; plan: string | null; method: "subscription" | "api_key" }
-export interface AgentInfo { id: string; label: string; capabilities: AgentCapabilities; authenticated: boolean; account?: AgentAccount | null; authBroken?: AgentAuthBrokenT | null }
-export interface AgentsBundle { default: string; agents: AgentInfo[] }
+export interface AgentAccount { email: string | null; plan: string | null; method: "subscription" | "api_key" | "bedrock" }
+export interface AgentInfo { id: string; label: string; provider?: string | null; capabilities: AgentCapabilities; authenticated: boolean; account?: AgentAccount | null; authBroken?: AgentAuthBrokenT | null }
+export interface AgentsBundle { default: string; agents: AgentInfo[]; utility?: UtilityAgentT }
 export const EMPTY_AGENTS: AgentsBundle = { default: "claude", agents: [] };
 
 // A picker option list. `value: null` is the synthetic "Default" head — it

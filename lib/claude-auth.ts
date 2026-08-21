@@ -3,6 +3,10 @@ import { promisify } from "node:util";
 import os from "node:os";
 import { spawn as ptySpawn, type IPty } from "node-pty";
 import { CLAUDE_CLI_PATH as CLAUDE } from "./config";
+import { addInternalUsage } from "./internalUsage";
+import { claudeUsage } from "./agents/claude/usage";
+import type { TurnUsage } from "./types";
+import { bedrockStatusFromJson } from "./agents/claude/auth-status";
 
 const run = promisify(execFile);
 
@@ -254,12 +258,26 @@ export interface ClaudeStatus {
   email: string | null;
   plan: string | null; // "Max" | "Pro" | "API" | null
   error: string | null;
+  provider?: string | null;
 }
 
 const planOf = (text: string): string | null =>
   /\bmax\b/i.test(text) ? "Max" : /\bpro\b/i.test(text) ? "Pro" : /api key|console|anthropic api/i.test(text) ? "API" : null;
 
 export async function claudeStatus(): Promise<ClaudeStatus> {
+  // Bedrock and other third-party providers do not have an Anthropic login.
+  // Current Claude Code exposes the effective provider in JSON; detect it
+  // before falling back to the human-readable subscription status below.
+  try {
+    const { stdout } = await run(CLAUDE, ["auth", "status", "--json"], {
+      timeout: 20_000,
+      env: process.env,
+    });
+    const status = bedrockStatusFromJson(stdout);
+    if (status) return status;
+  } catch {
+    // Older CLIs do not support --json; retain the text fallback.
+  }
   // `--text` prints a plain, parseable summary; fall back to bare status on
   // older CLIs that don't take the flag.
   for (const args of [["auth", "status", "--text"], ["auth", "status"]]) {
@@ -268,19 +286,19 @@ export async function claudeStatus(): Promise<ClaudeStatus> {
       const text = `${stdout}\n${stderr}`;
       const method = text.match(/Login method:\s*(.+)/i)?.[1]?.trim() ?? null;
       const email = text.match(/Email:\s*(\S+@\S+)/i)?.[1] ?? text.match(/\b([\w.+-]+@[\w.-]+\.\w+)\b/)?.[1] ?? null;
-      return { authenticated: true, method, email, plan: planOf(method ?? text), error: null };
+      return { authenticated: true, method, email, plan: planOf(method ?? text), error: null, provider: null };
     } catch (e) {
       const err = e as { code?: string; stdout?: string; stderr?: string };
-      if (err.code === "ENOENT") return { authenticated: false, method: null, email: null, plan: null, error: "the claude CLI isn't installed in this workspace" };
+      if (err.code === "ENOENT") return { authenticated: false, method: null, email: null, plan: null, error: "the claude CLI isn't installed in this workspace", provider: null };
       // Unknown-flag errors fall through to the next arg form; a real "not
       // logged in" exit (code 1) lands here on the bare-status attempt.
       if (args.length === 2) {
         const out = `${err.stdout ?? ""}${err.stderr ?? ""}`;
-        return { authenticated: false, method: null, email: null, plan: null, error: out.trim() || "not logged in" };
+        return { authenticated: false, method: null, email: null, plan: null, error: out.trim() || "not logged in", provider: null };
       }
     }
   }
-  return { authenticated: false, method: null, email: null, plan: null, error: "not logged in" };
+  return { authenticated: false, method: null, email: null, plan: null, error: "not logged in", provider: null };
 }
 
 /**
@@ -288,17 +306,33 @@ export async function claudeStatus(): Promise<ClaudeStatus> {
  * the connection actually produces output (not just that credentials exist).
  */
 export async function verifyTurn(): Promise<{ ok: boolean; output: string; error: string | null }> {
+  const started = Date.now();
   try {
-    const { stdout } = await run(CLAUDE, ["-p", "Reply with exactly: OK"], {
+    const { stdout } = await run(CLAUDE, ["-p", "Reply with exactly: OK", "--output-format", "json"], {
       timeout: 90_000,
       env: process.env,
       maxBuffer: 1024 * 1024,
     });
-    const out = stdout.trim();
-    return { ok: out.length > 0, output: out, error: out.length > 0 ? null : "the test turn returned no output" };
+    const parsed = JSON.parse(stdout) as { result?: string; total_cost_usd?: number; usage?: Record<string, number> };
+    const out = (parsed.result ?? "").trim();
+    const ok = out.length > 0;
+    addInternalUsage({
+      job: "verify", agent: "claude", requested_agent: "claude", ok,
+      ms: Date.now() - started, usage: claudeUsage(parsed),
+    });
+    return { ok, output: out, error: ok ? null : "the test turn returned no output" };
   } catch (e) {
-    const err = e as { stderr?: string; message?: string };
+    const err = e as { stdout?: string; stderr?: string; message?: string };
+    let usage: TurnUsage | undefined;
+    try {
+      const parsed = JSON.parse(err.stdout ?? "") as { total_cost_usd?: number; usage?: Record<string, number> };
+      usage = claudeUsage(parsed);
+    } catch {}
     const msg = (err.stderr || err.message || "test turn failed").trim();
+    addInternalUsage({
+      job: "verify", agent: "claude", requested_agent: "claude", ok: false,
+      ms: Date.now() - started, usage,
+    });
     return { ok: false, output: "", error: msg };
   }
 }

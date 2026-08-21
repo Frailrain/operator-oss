@@ -5,7 +5,7 @@
 // re-sent every turn at ~10% of the input rate, not work), and a dollar figure
 // is only presented as money when the agent is signed in with an API key.
 import { describe, it, expect } from "vitest";
-import { usageSplit, costDisplay, usageTooltip } from "@/app/orchestrator/format";
+import { usageSplit, costDisplay, usageTooltip, fmtJobCost } from "@/app/orchestrator/format";
 import type { AgentInfo, TaskRow } from "@/app/orchestrator/types";
 import { CLAUDE_CAPABILITIES } from "@/lib/agents/claude/capabilities";
 import { CODEX_CAPABILITIES } from "@/lib/agents/codex/capabilities";
@@ -45,6 +45,13 @@ describe("usageSplit", () => {
   });
 });
 
+describe("fmtJobCost", () => {
+  it("keeps the point-of-action estimate compact", () => {
+    expect(fmtJobCost({ tokens: 38_000, cost_usd: 0.11, source: "project_latest" }))
+      .toBe("~38k tokens (~$0.11)");
+  });
+});
+
 describe("listTasks", () => {
   it("carries the cache buckets, so the split survives a page load", () => {
     const project = createProject({ name: `p-${Math.random().toString(36).slice(2, 8)}`, repo_path: tmpDir() });
@@ -73,6 +80,12 @@ describe("costDisplay", () => {
   it("keeps the plain billed presentation for an API key", () => {
     const c = costDisplay(agent({ account: { email: null, plan: "API", method: "api_key" } }));
     expect(c).toEqual({ show: true, approx: false, note: "" });
+  });
+
+  it("labels Bedrock cost as a client-side estimate", () => {
+    const c = costDisplay(agent({ account: { email: null, plan: "AWS", method: "bedrock" } }));
+    expect(c).toMatchObject({ show: true, approx: true });
+    expect(c.note).toContain("AWS bill is authoritative");
   });
 
   it("labels a tokens-only driver estimated, and doubly so on a subscription", () => {

@@ -39,6 +39,7 @@ const stubProject = (over: Partial<Project> = {}): Project => ({
   test_command: "",
   port: 0,
   default_agent: "claude",
+  send_context: 1,
   recap: "",
   recap_at: 0,
   recap_covers_at: 0,

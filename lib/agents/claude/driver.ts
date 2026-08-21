@@ -8,9 +8,9 @@
 
 import { query, createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
-import type { Project, Task, StreamEvent, AskQuestion } from "../../types";
-import type { AgentDriver } from "../types";
-import { CLAUDE_CAPABILITIES } from "./capabilities";
+import type { Project, Task, StreamEvent, AskQuestion, TurnUsage } from "../../types";
+import type { AgentDriver, OneShotResult } from "../types";
+import { claudeCapabilities } from "./capabilities";
 import { getSetting } from "../../store";
 import { createSuggestedTask, registerExposedService, resolveTitleRefs } from "../../agentTools";
 import { SUGGEST_TASK, EXPOSE_SERVICE } from "../../agentToolDefs.mjs";
@@ -36,6 +36,9 @@ import {
   cancelClaudeLogin,
   verifyTurn,
 } from "../../claude-auth";
+import { claudeUsage } from "./usage";
+import { isBedrockConfigured, bedrockAuthRefreshCommand } from "./provider";
+import { startBedrockRefresh, getBedrockRefresh, cancelBedrockRefresh } from "./bedrock-auth";
 
 function orchestratorServer(project: Project, onSuggest: (title: string) => void, onExpose: (info: { name: string; url: string }) => void) {
   // Titles created this session, so `blocked_by` can reference earlier suggestions
@@ -77,8 +80,11 @@ function orchestratorServer(project: Project, onSuggest: (title: string) => void
             priority: args.priority,
             blocked_by: resolveTitleRefs(args.blocked_by, createdByTitle),
           });
-          createdByTitle.set(args.title, task.id);
-          onSuggest(args.title);
+          // A null task = the project was deleted mid-turn; `text` already says so.
+          if (task) {
+            createdByTitle.set(args.title, task.id);
+            onSuggest(args.title);
+          }
           return { content: [{ type: "text", text }] };
         }
       ),
@@ -290,16 +296,9 @@ async function* runTurn(
         } else if (message.type === "result") {
           // Per-turn spend: the result message carries this turn's dollar cost
           // and token counts. Persisted by the consumer for cumulative totals.
-          const u = (message.usage ?? {}) as unknown as Record<string, number>;
           queue.push({
             type: "usage",
-            usage: {
-              cost_usd: message.total_cost_usd ?? 0,
-              input_tokens: u.input_tokens ?? 0,
-              output_tokens: u.output_tokens ?? 0,
-              cache_read_tokens: u.cache_read_input_tokens ?? 0,
-              cache_creation_tokens: u.cache_creation_input_tokens ?? 0,
-            },
+            usage: claudeUsage(message as unknown as { total_cost_usd?: number; usage?: Record<string, number> }),
           });
           if (message.subtype !== "success" && "result" in message === false) {
             queue.push({ type: "error", content: withResetTime(`Run ended: ${message.subtype}`) });
@@ -328,7 +327,7 @@ async function* runTurn(
  * Summarize a transcript into a concise handoff note for the /clear flow.
  * One-shot, no tools — just text in, summary out.
  */
-async function summarizeTranscript(transcript: string, project: Project): Promise<string> {
+async function summarizeTranscript(transcript: string, project: Project): Promise<OneShotResult> {
   const response = query({
     prompt:
       `Summarize the following Claude Code session into a concise handoff note for a fresh session ` +
@@ -345,14 +344,15 @@ async function summarizeTranscript(transcript: string, project: Project): Promis
   });
 
   let out = "";
+  let usage: TurnUsage | undefined;
   for await (const message of response) {
     if (message.type === "assistant") {
       for (const block of message.message.content) {
         if (block.type === "text") out += block.text;
       }
-    }
+    } else if (message.type === "result") usage = claudeUsage(message as unknown as { total_cost_usd?: number; usage?: Record<string, number> });
   }
-  return out.trim() || "(no summary produced)";
+  return { text: out.trim() || "(no summary produced)", usage };
 }
 
 // Delimiters Claude wraps the final context document in, so we can extract just
@@ -370,7 +370,7 @@ const CTX_CLOSE = "<<<END_CONTEXT>>>";
  * context and recent git activity. Returns markdown the user reviews before
  * saving — we deliberately don't persist here.
  */
-async function draftProjectContext(project: Project, digest: string): Promise<string> {
+async function draftProjectContext(project: Project, digest: string): Promise<OneShotResult> {
   const response = query({
     prompt:
       `You are refreshing the saved "project context" for the project "${project.name}". ` +
@@ -405,12 +405,13 @@ async function draftProjectContext(project: Project, digest: string): Promise<st
   });
 
   let out = "";
+  let usage: TurnUsage | undefined;
   for await (const message of response) {
     if (message.type === "assistant") {
       for (const block of message.message.content) {
         if (block.type === "text") out += block.text;
       }
-    }
+    } else if (message.type === "result") usage = claudeUsage(message as unknown as { total_cost_usd?: number; usage?: Record<string, number> });
   }
   // Extract just the wrapped document; fall back to the raw text if the model
   // didn't emit the markers (then strip a stray fence if it wrapped the whole
@@ -419,7 +420,7 @@ async function draftProjectContext(project: Project, digest: string): Promise<st
   const close = out.lastIndexOf(CTX_CLOSE);
   let doc = open !== -1 && close > open ? out.slice(open + CTX_OPEN.length, close) : out;
   doc = doc.trim().replace(/^```(?:markdown|md)?\n([\s\S]*)\n```$/, "$1").trim();
-  return doc || "(no context produced)";
+  return { text: doc || "(no context produced)", usage };
 }
 
 /**
@@ -428,7 +429,7 @@ async function draftProjectContext(project: Project, digest: string): Promise<st
  * recent activity (task summaries, statuses, recent commits). Describes what
  * happened only — deliberately no next-step suggestions.
  */
-async function summarizeProjectRecap(project: Project, digest: string): Promise<string> {
+async function summarizeProjectRecap(project: Project, digest: string): Promise<OneShotResult> {
   const response = query({
     prompt:
       `Write a very short "where I left off" recap for the project "${project.name}", shown when the user returns ` +
@@ -446,31 +447,42 @@ async function summarizeProjectRecap(project: Project, digest: string): Promise<
   });
 
   let out = "";
+  let usage: TurnUsage | undefined;
   for await (const message of response) {
     if (message.type === "assistant") {
       for (const block of message.message.content) {
         if (block.type === "text") out += block.text;
       }
-    }
+    } else if (message.type === "result") usage = claudeUsage(message as unknown as { total_cost_usd?: number; usage?: Record<string, number> });
   }
-  return out.trim() || "(no recap produced)";
+  return { text: out.trim() || "(no recap produced)", usage };
 }
 
 export const claudeDriver: AgentDriver = {
   id: "claude",
   label: "Claude Code",
-  capabilities: CLAUDE_CAPABILITIES,
+  // Computed per read: on Bedrock the model catalog is instance-config-shaped
+  // (only the aliases the AWS config actually maps), not the Anthropic list.
+  get capabilities() { return claudeCapabilities(); },
+  configuredProvider: () => isBedrockConfigured() ? "bedrock" : null,
+  providerAuthRefreshable: () => isBedrockConfigured() && !!bedrockAuthRefreshCommand(),
   runTurn,
   summarizeTranscript,
   draftProjectContext,
   summarizeProjectRecap,
   // Auth delegates to lib/claude-auth.ts (the headless `claude auth login`
   // flow); the interface shapes were modeled on it, so this is a direct map.
+  // On Bedrock the same login surface drives the AWS SSO device-code refresh
+  // instead (lib/agents/claude/bedrock-auth.ts) — no code to paste back, so
+  // submitLoginCode is a no-op there.
   authStatus: claudeStatus,
-  startLogin: startClaudeLogin,
-  getLogin: getClaudeLogin,
-  submitLoginCode: submitClaudeCode,
-  cancelLogin: cancelClaudeLogin,
+  startLogin: () => (isBedrockConfigured() ? startBedrockRefresh() : startClaudeLogin()),
+  getLogin: () => (isBedrockConfigured() ? getBedrockRefresh() : getClaudeLogin()),
+  submitLoginCode: async (code) =>
+    isBedrockConfigured()
+      ? getBedrockRefresh() ?? { status: "error", url: null, email: null, plan: null, error: "no refresh in progress", log: "" }
+      : submitClaudeCode(code),
+  cancelLogin: () => (isBedrockConfigured() ? cancelBedrockRefresh() : cancelClaudeLogin()),
   verify: verifyTurn,
   // The "I have an API key instead" path (lib/anthropic-key.ts).
   apiKey: { hint: "sk-ant-…", looksValid: looksLikeApiKey, has: hasApiKey, set: setApiKey, clear: clearApiKey },

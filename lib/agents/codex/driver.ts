@@ -20,13 +20,14 @@
 
 import { Codex } from "@openai/codex-sdk";
 import type { SandboxMode, ApprovalMode, ModelReasoningEffort, ThreadOptions, CodexOptions } from "@openai/codex-sdk";
-import type { Project, Task, StreamEvent } from "../../types";
-import type { AgentDriver } from "../types";
+import type { Project, Task, StreamEvent, TurnUsage } from "../../types";
+import type { AgentDriver, OneShotResult } from "../types";
 import { CODEX_CAPABILITIES } from "./capabilities";
-import { getSetting } from "../../store";
-import { CODEX_CLI_PATH, INTERNAL_BASE_URL, ORCH_MCP_SCRIPT } from "../../config";
+import { getSetting, setSetting, getThreadUsageCum, setThreadUsageCum } from "../../store";
+import { CODEX_APPROVAL_POLICY, CODEX_CLI_PATH, INTERNAL_BASE_URL, ORCH_MCP_SCRIPT } from "../../config";
+import { isApprovalDowngrade } from "../../approvalFailure";
 import { buildProjectContext } from "../shared";
-import { mapThreadEvent, newState } from "./events";
+import { mapThreadEvent, newState, ZERO_CUM, type CodexCum } from "./events";
 import { resolveCodexModel } from "./pricing";
 import { codexStatus, verifyCodexTurn, startCodexLogin, getCodexLogin, submitCodexCode, cancelCodexLogin, codexApiKey } from "./auth";
 
@@ -37,21 +38,27 @@ import { codexStatus, verifyCodexTurn, startCodexLogin, getCodexLogin, submitCod
 // `command` is the absolute node binary (process.execPath) so the spawn doesn't
 // depend on PATH being present in the MCP subprocess env. The Codex SDK flattens
 // this `config` object into `--config mcp_servers.…` overrides (TOML) for the CLI.
-function orchestratorMcpConfig(project: Project, task: Task): CodexOptions["config"] {
+// Exported for tests (tests/codexMcpBridge.test.ts).
+export function orchestratorMcpConfig(project: Project, task: Task): CodexOptions["config"] {
   return {
     mcp_servers: {
       orchestrator: {
         command: process.execPath,
         args: [ORCH_MCP_SCRIPT],
+        // Codex gates MCP tool calls behind their OWN approval decision, which
+        // `approval_policy` does NOT cover: under the default mode every call to
+        // this server is routed to an approver, and `codex exec` (what the SDK
+        // spawns) has nobody to ask — so the call comes back instantly as
+        // `error: "user cancelled MCP tool call"` and suggest_task/expose_service
+        // silently never run. "approve" auto-approves this server's tools, which
+        // is right here: it's OUR first-party bridge, it only reaches the app's
+        // own loopback endpoints, and it's the exact analog of the Claude
+        // driver's bypassPermissions. (Valid modes: auto | prompt | approve.)
+        default_tools_approval_mode: "approve",
         // ask_user blocks until the user answers — hours, potentially. Codex's
         // default per-tool-call timeout (60s) would kill the parked call, so
         // raise it to ~1 day (mirrors the Claude driver's PreToolUse hook cap).
         tool_timeout_sec: 86_400,
-        // Codex ≥0.142 gates MCP tool calls behind a per-call approval; under
-        // approvalPolicy "never" the prompt is auto-denied and every call fails
-        // with "user cancelled MCP tool call". These are our own tools — mark
-        // them pre-approved (valid modes: auto | prompt | approve).
-        default_tools_approval_mode: "approve",
         env: {
           ORCH_TASK_ID: task.id,
           ORCH_PROJECT_ID: project.id,
@@ -86,16 +93,49 @@ function reasoningEffort(level: string | null): { modelReasoningEffort?: ModelRe
   return e ? { modelReasoningEffort: e } : {};
 }
 
-type RunControls = { sandboxMode: SandboxMode; approvalPolicy: ApprovalMode; networkAccessEnabled: boolean };
+type RunControls = { sandboxMode: SandboxMode; networkAccessEnabled: boolean };
 
-// The task's run permission → codex sandbox + approval policy. Default (null /
-// unknown / "bypassPermissions") is the auto-run analog of Claude's
-// bypassPermissions: write within the workspace, run commands and reach the
-// network without approvals — safe because tasks run in isolated worktrees /
-// a hardened container. "plan" runs read-only so codex proposes without editing.
+// The task's run permission → codex sandbox. Default (null / unknown /
+// "bypassPermissions") is the auto-run analog of Claude's bypassPermissions:
+// write within the workspace, run commands and reach the network without
+// approvals — safe because tasks run in isolated worktrees / a hardened
+// container. "plan" runs read-only so codex proposes without editing.
 function runControls(mode: string | null): RunControls {
-  if (mode === "plan") return { sandboxMode: "read-only", approvalPolicy: "never", networkAccessEnabled: false };
-  return { sandboxMode: "workspace-write", approvalPolicy: "never", networkAccessEnabled: true };
+  if (mode === "plan") return { sandboxMode: "read-only", networkAccessEnabled: false };
+  return { sandboxMode: "workspace-write", networkAccessEnabled: true };
+}
+
+// ---------- approval-policy negotiation ----------
+// Enterprise-managed Codex requirements can disallow the "never" policy we ask
+// for. The CLI doesn't error — it warns ("Configured value for `approval_policy`
+// is disallowed by requirements; falling back to required value UnlessTrusted")
+// and downgrades to a policy that requires interactive approvals, which the
+// exec transport cannot service: every non-allowlisted command is rejected and
+// the task flails. That warning arrives as an error item on the first affected
+// turn (mapped to a StreamEvent error by ./events.ts), so we match it there,
+// persist an instance-wide flag (same pattern as agent_auth_broken_<id> in
+// ../connections.ts), and request "on-request" — the least-permissive policy
+// that actually works non-interactively — from then on. Managed users self-heal
+// after one turn; everyone else keeps "never". Sticky on purpose: on-request is
+// safe wherever never is, and re-probing would cost one broken turn per boot.
+
+const APPROVAL_DOWNGRADE_KEY = "codex_approval_downgraded";
+
+/** Record (once) that the CLI downgraded our approval policy. Exported for
+ *  tests (tests/codexApproval.test.ts). */
+export function noteApprovalDowngrade(errText: string): void {
+  if (!isApprovalDowngrade(errText)) return;
+  if (!getSetting(APPROVAL_DOWNGRADE_KEY)) setSetting(APPROVAL_DOWNGRADE_KEY, String(Date.now()));
+}
+
+// The approval-policy override sent to the CLI, or nothing when the instance
+// opts to inherit ~/.codex/config.toml — "inherit" is an explicit "Operator,
+// don't override", so the downgrade flag does not apply there either.
+// See CODEX_APPROVAL_POLICY in lib/config.ts. Exported for tests.
+export function approvalOverride(): { approvalPolicy?: ApprovalMode } {
+  if (CODEX_APPROVAL_POLICY === "inherit") return {};
+  if (getSetting(APPROVAL_DOWNGRADE_KEY)) return { approvalPolicy: "on-request" };
+  return { approvalPolicy: CODEX_APPROVAL_POLICY as ApprovalMode };
 }
 
 /**
@@ -128,7 +168,10 @@ async function* runTurn(
   // ~/.codex/config.toml default keeps winning — so the resolved value is an
   // assumption in that edge case, consistent with the estimated-cost framing.
   const model = resolveCodexModel(modelChoice);
-  const state = newState(model);
+  // Codex reports the thread's CUMULATIVE token counts on every turn.completed,
+  // so a resumed thread starts from the baseline the last turn stored (see
+  // events.ts). A fresh thread starts from zero.
+  const state = newState(model, (task.session_id ? getThreadUsageCum<CodexCum>(task.session_id) : null) ?? ZERO_CUM);
 
   const threadOptions: ThreadOptions = {
     // Prefer the task's isolated worktree; fall back to the shared repo path.
@@ -137,7 +180,7 @@ async function* runTurn(
     // be — skip the check so codex never hard-errors on a missing repo.
     skipGitRepoCheck: true,
     sandboxMode: controls.sandboxMode,
-    approvalPolicy: controls.approvalPolicy,
+    ...approvalOverride(),
     networkAccessEnabled: controls.networkAccessEnabled,
     ...(modelChoice ? { model: modelChoice } : {}),
     ...reasoningEffort(reasoning),
@@ -158,7 +201,20 @@ async function* runTurn(
   try {
     const { events } = await thread.runStreamed(prompt, { signal: abortController?.signal });
     for await (const ev of events) {
-      for (const out of mapThreadEvent(ev, state)) yield out;
+      for (const out of mapThreadEvent(ev, state)) {
+        if (out.type === "error") noteApprovalDowngrade(out.content);
+        yield out;
+      }
+      // Advance the thread's cumulative baseline the moment a turn's usage is
+      // mapped, not at the end of the run: a crash (or a Stop) between here and
+      // turn end would otherwise make the NEXT turn re-count everything this
+      // one already billed. The session row exists by now — the runner persists
+      // it when it consumes the `session` event yielded above.
+      if (state.cumDirty) {
+        state.cumDirty = false;
+        const id = thread.id ?? task.session_id;
+        if (id) setThreadUsageCum(id, state.cum);
+      }
     }
   } catch (err) {
     // A Stop (abort) kills the codex process, which surfaces here as a throw —
@@ -192,24 +248,30 @@ const ONESHOT_MAX_ITEMS_EXPLORE = 120;
 // run is cut off (returning whatever the agent had said by then). Any failure
 // degrades to empty text (callers add their own "(no … produced)" fallback) so
 // a failed helper turn never rejects into the recap/refresh jobs — mirrors the
-// Claude driver, whose collectors always return a string.
-async function oneShot(project: Project, prompt: string, maxItems: number, mode: SandboxMode = "read-only"): Promise<string> {
+// Claude driver. Usage received before an error or max-items abort is retained.
+async function oneShot(project: Project, prompt: string, maxItems: number, mode: SandboxMode = "read-only"): Promise<OneShotResult> {
   const codex = new Codex({ codexPathOverride: CODEX_CLI_PATH || undefined });
   const thread = codex.startThread({
     workingDirectory: project.repo_path || process.cwd(),
     skipGitRepoCheck: true,
     sandboxMode: mode,
-    approvalPolicy: "never",
+    ...approvalOverride(),
     networkAccessEnabled: false,
   });
   const abort = new AbortController();
   let items = 0;
   // The last agent_message wins — the same semantics as the SDK's finalResponse.
   let finalResponse = "";
+  let usage: TurnUsage | undefined;
+  const state = newState(resolveCodexModel(null));
   try {
     const { events } = await thread.runStreamed(prompt, { signal: abort.signal });
     for await (const ev of events) {
-      if (ev.type === "turn.failed" || ev.type === "error") return "";
+      for (const mapped of mapThreadEvent(ev, state)) {
+        if (mapped.type === "usage") usage = mapped.usage;
+        if (mapped.type === "error") noteApprovalDowngrade(mapped.content);
+      }
+      if (ev.type === "turn.failed" || ev.type === "error") return { text: "", usage };
       if (ev.type === "item.started" && ++items > maxItems) {
         abort.abort(); // kills the codex process; keep what we have
         break;
@@ -219,27 +281,27 @@ async function oneShot(project: Project, prompt: string, maxItems: number, mode:
   } catch {
     // Aborting above surfaces as a throw from the stream — that's the guard
     // firing, not a failure. A throw without our abort is a real error: degrade.
-    if (!abort.signal.aborted) return "";
+    if (!abort.signal.aborted) return { text: "", usage };
   }
-  return finalResponse.trim();
+  return { text: finalResponse.trim(), usage };
 }
 
-async function summarizeTranscript(transcript: string, project: Project): Promise<string> {
-  const out = await oneShot(
+async function summarizeTranscript(transcript: string, project: Project): Promise<OneShotResult> {
+  const result = await oneShot(
     project,
     `Summarize the following Codex session into a concise handoff note for a fresh session continuing the ` +
       `same task. Cover: what was done, the current state of the code, decisions made, and what remains. Be ` +
       `specific about files and follow-ups. Output only the note.\n\n=== TRANSCRIPT ===\n${transcript}`,
     ONESHOT_MAX_ITEMS_TEXT
   );
-  return out || "(no summary produced)";
+  return { text: result.text || "(no summary produced)", usage: result.usage };
 }
 
 const CTX_OPEN = "<<<CONTEXT>>>";
 const CTX_CLOSE = "<<<END_CONTEXT>>>";
 
-async function draftProjectContext(project: Project, digest: string): Promise<string> {
-  const out = await oneShot(
+async function draftProjectContext(project: Project, digest: string): Promise<OneShotResult> {
+  const result = await oneShot(
     project,
     `You are refreshing the saved "project context" for the project "${project.name}". This context is prepended ` +
       `to every new session in this project, so it must get a fresh session up to speed fast and accurately reflect ` +
@@ -256,15 +318,15 @@ async function draftProjectContext(project: Project, digest: string): Promise<st
       `=== RECENT ACTIVITY ===\n${digest || "(none)"}`,
     ONESHOT_MAX_ITEMS_EXPLORE
   );
-  const open = out.indexOf(CTX_OPEN);
-  const close = out.lastIndexOf(CTX_CLOSE);
-  let doc = open !== -1 && close > open ? out.slice(open + CTX_OPEN.length, close) : out;
+  const open = result.text.indexOf(CTX_OPEN);
+  const close = result.text.lastIndexOf(CTX_CLOSE);
+  let doc = open !== -1 && close > open ? result.text.slice(open + CTX_OPEN.length, close) : result.text;
   doc = doc.trim().replace(/^```(?:markdown|md)?\n([\s\S]*)\n```$/, "$1").trim();
-  return doc || "(no context produced)";
+  return { text: doc || "(no context produced)", usage: result.usage };
 }
 
-async function summarizeProjectRecap(project: Project, digest: string): Promise<string> {
-  const out = await oneShot(
+async function summarizeProjectRecap(project: Project, digest: string): Promise<OneShotResult> {
+  const result = await oneShot(
     project,
     `Write a very short "where I left off" recap for the project "${project.name}", shown when the user returns after ` +
       `time away. Output ONLY 2–4 terse markdown bullet points ("- " each), one line each, ideally under ~12 words. ` +
@@ -272,7 +334,7 @@ async function summarizeProjectRecap(project: Project, digest: string): Promise<
       `already happened.\n\n=== PROJECT CONTEXT ===\n${project.context || "(none)"}\n\n=== RECENT ACTIVITY ===\n${digest}`,
     ONESHOT_MAX_ITEMS_TEXT
   );
-  return out || "(no recap produced)";
+  return { text: result.text || "(no recap produced)", usage: result.usage };
 }
 
 export const codexDriver: AgentDriver = {

@@ -4,8 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Priority } from "@/lib/types";
 import { Icon } from "../icons";
 import { jget, jsend } from "./api";
-import { relTime, duration } from "./format";
-import { SLABEL, type ProjectRow, type ProjectSession, type TaskRow, type AgentsBundle } from "./types";
+import { relTime, duration, fmtJobCost } from "./format";
+import { SLABEL, type ProjectRow, type ProjectSession, type TaskRow, type AgentsBundle, type InternalUsageEstimate } from "./types";
 import { agentLabel, defaultAgentFor, findAgent } from "./agents";
 import { StatusDot, Skel, ErrNote, ProjectAvatar, PROJECT_ICON_LIST, PROJECT_ICON_RENDER } from "./shared";
 import { Modal, BrowseDirButton, PrioritySeg, DepPicker } from "./Modal";
@@ -192,19 +192,21 @@ export function AgentPicker({ agents, value, onChange, onConnect, help, label = 
           {onConnect && <button className="btn btn-line btn-sm" onClick={onConnect}>Connect {sel.label}</button>}
         </div>
       ) : (
-        <div className="hlp">{help ?? "Fixed once the task is created — a session can’t move between CLIs."}</div>
+        <div className="hlp">{help ?? "Can be changed until the task's first session starts."}</div>
       )}
     </div>
   );
 }
 
-export function NewTaskModal({ project, agents, tasks, onClose, onCreate, onOpenSetup }: { project: ProjectRow; agents: AgentsBundle; tasks: TaskRow[]; onClose: () => void; onCreate: (i: { title: string; desc: string; priority: Priority; agent: string; startNow: boolean; depends_on: string[] }) => void; onOpenSetup?: () => void }) {
+export function NewTaskModal({ project, agents, tasks, onClose, onCreate, onOpenSetup }: { project: ProjectRow; agents: AgentsBundle; tasks: TaskRow[]; onClose: () => void; onCreate: (i: { title: string; desc: string; priority: Priority; agent: string; startNow: boolean; sendContext: boolean; depends_on: string[]; auto_start: boolean }) => void; onOpenSetup?: () => void }) {
   const [title, setTitle] = useState("");
   const [desc, setDesc] = useState("");
   const [priority, setPriority] = useState<Priority>("med");
   const [agent, setAgent] = useState(() => defaultAgentFor(agents, project.default_agent));
   const [startNow, setStartNow] = useState(false);
+  const [sendContext, setSendContext] = useState(project.send_context !== 0);
   const [deps, setDeps] = useState<string[]>([]);
+  const [autoStart, setAutoStart] = useState(false);
   const ref = useRef<HTMLInputElement>(null);
   useEffect(() => { ref.current?.focus(); }, []);
   // The bundle can arrive after mount; adopt the resolved default until the user picks.
@@ -219,9 +221,9 @@ export function NewTaskModal({ project, agents, tasks, onClose, onCreate, onOpen
   const selAgent = findAgent(agents, agent);
   const agentReady = selAgent ? selAgent.authenticated : true;
   const canStart = !blocked && agentReady;
-  const create = () => can && onCreate({ title: title.trim(), desc: desc.trim(), priority, agent, startNow: startNow && canStart, depends_on: deps });
+  const create = () => can && onCreate({ title: title.trim(), desc: desc.trim(), priority, agent, startNow: startNow && canStart, sendContext, depends_on: deps, auto_start: autoStart && deps.length > 0 });
   return (
-    <Modal title="New task" sub={`${project.name} · title + description become ${agentLabel(agents, agent)}'s first prompt`} onClose={onClose}
+    <Modal title="New task" sub={`${project.name} · title + description define ${agentLabel(agents, agent)}'s task context`} onClose={onClose}
       footer={<>
         <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5, color: !canStart ? "var(--ink-4)" : "var(--ink-2)", cursor: !canStart ? "not-allowed" : "pointer" }}
           title={blocked ? "Can't start now — this task is blocked by unfinished tasks" : !agentReady ? `Connect ${selAgent?.label} to start a session` : undefined}>
@@ -238,32 +240,40 @@ export function NewTaskModal({ project, agents, tasks, onClose, onCreate, onOpen
       </div>
       <div className="field">
         <div className="lab">Description <span className="opt">— what to do</span></div>
-        <textarea value={desc} placeholder="Describe the feature or task. This is the body of the prompt the agent starts with." onChange={(e) => setDesc(e.target.value)} />
-        <div className="hlp">Project context is prepended automatically — no need to restate the stack or conventions.</div>
+        <textarea value={desc} placeholder="Describe the feature or task. The agent receives this in its injected task context." onChange={(e) => setDesc(e.target.value)} />
+        {sendContext && <div className="hlp">Project context is prepended automatically — no need to restate the stack or conventions.</div>}
+        <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8, fontSize: 12.5, color: "var(--ink-2)", cursor: "pointer" }}
+          title="Uncheck to start this task's sessions without the saved project context. Task details and orchestrator tools are always included.">
+          <input type="checkbox" checked={sendContext} onChange={(e) => setSendContext(e.target.checked)} />
+          Send saved project context to the agent
+        </label>
       </div>
       <AgentPicker agents={agents} value={agent} onChange={pickAgent} onConnect={onOpenSetup} />
       <div className="field">
         <div className="lab">Priority</div>
         <PrioritySeg value={priority} onChange={setPriority} />
       </div>
-      <DepPicker candidates={tasks} value={deps} onChange={setDeps} />
+      <DepPicker candidates={tasks} value={deps} onChange={setDeps} autoStart={autoStart} onAutoStart={setAutoStart} />
     </Modal>
   );
 }
 
-export function EditTaskModal({ task, tasks, onClose, onSave, onDelete }: { task: TaskRow; tasks: TaskRow[]; onClose: () => void; onSave: (id: string, patch: { title: string; description: string; priority: Priority; depends_on: string[] }) => void; onDelete: (id: string) => void }) {
+export function EditTaskModal({ task, tasks, agents, onClose, onSave, onDelete, onOpenSetup }: { task: TaskRow; tasks: TaskRow[]; agents: AgentsBundle; onClose: () => void; onSave: (id: string, patch: { title: string; description: string; priority: Priority; agent?: string; depends_on: string[]; auto_start: boolean }) => void; onDelete: (id: string) => void; onOpenSetup?: () => void }) {
   const [title, setTitle] = useState(task.title);
   const [desc, setDesc] = useState(task.description);
   const [priority, setPriority] = useState<Priority>(task.priority);
+  const [agent, setAgent] = useState(task.agent);
   const [deps, setDeps] = useState<string[]>(task.depends_on ?? []);
+  const [autoStart, setAutoStart] = useState(!!task.auto_start);
   const [confirmDel, setConfirmDel] = useState(false);
   const ref = useRef<HTMLInputElement>(null);
   useEffect(() => { ref.current?.focus(); }, []);
   const can = title.trim().length > 0;
+  const canChangeAgent = task.started === 0 && task.running === 0;
   const candidates = useMemo(() => tasks.filter((t) => t.id !== task.id), [tasks, task.id]);
-  const save = () => can && onSave(task.id, { title: title.trim(), description: desc.trim(), priority, depends_on: deps });
+  const save = () => can && onSave(task.id, { title: title.trim(), description: desc.trim(), priority, agent: canChangeAgent ? agent : undefined, depends_on: deps, auto_start: autoStart && deps.length > 0 });
   return (
-    <Modal title="Edit task" sub="title + description become the agent's first prompt" onClose={onClose}
+    <Modal title="Edit task" sub="Title + description define the agent's task context" onClose={onClose}
       footer={<>
         {confirmDel ? (
           <button className="btn-danger on" onClick={() => onDelete(task.id)} title="Permanently remove this task, its session and worktree">{Icon.x()} Delete task permanently</button>
@@ -282,13 +292,18 @@ export function EditTaskModal({ task, tasks, onClose, onSave, onDelete }: { task
       <div className="field">
         <div className="lab">Description <span className="opt">— what to do</span></div>
         <textarea value={desc} placeholder="Describe the feature or task. This is the body of the prompt the agent starts with." onChange={(e) => setDesc(e.target.value)} />
-        <div className="hlp">Project context is prepended automatically — no need to restate the stack or conventions.</div>
+        {task.started === 1 ? (
+          <div className="hlp">Already sent to the agent — edits here update the task record and any future sessions, not the running one.</div>
+        ) : (
+          <div className="hlp">Project context is prepended automatically — no need to restate the stack or conventions.</div>
+        )}
       </div>
+      {canChangeAgent && <AgentPicker agents={agents} value={agent} onChange={setAgent} onConnect={onOpenSetup} />}
       <div className="field">
         <div className="lab">Priority</div>
         <PrioritySeg value={priority} onChange={setPriority} />
       </div>
-      <DepPicker candidates={candidates} value={deps} onChange={setDeps} />
+      <DepPicker candidates={candidates} value={deps} onChange={setDeps} autoStart={autoStart} onAutoStart={setAutoStart} />
       {confirmDel && (
         <div className="hlp" style={{ color: "var(--red)", marginTop: 16 }}>
           This permanently removes “{task.title}”, its agent session and git worktree from the orchestrator. Any unmerged work in the worktree is discarded.
@@ -330,14 +345,15 @@ export function DeleteTaskModal({ task, onClose, onDelete }: { task: TaskRow; on
 
 // Mirror of the server's RefreshState (lib/contextRefresh.ts) — the detached
 // "Refresh with AI" job state the modal polls.
-type RefreshState = { status: "idle" | "running" | "done" | "error"; draft: string; error: string; started_at: number };
+type RefreshState = { status: "idle" | "running" | "done" | "error"; draft: string; error: string; started_at: number; estimate?: InternalUsageEstimate | null };
 
-export function ContextModal({ project, agents, onSetDefaultAgent, onClose, onSave, onDelete, onDeprecate }: { project: ProjectRow; agents: AgentsBundle; onSetDefaultAgent: (agent: string) => void; onClose: () => void; onSave: (p: { name: string; sub: string; color: string; avatar_kind: "letter" | "icon" | "image"; avatar_value: string; context: string; repo_path: string; branch: string; dev_command: string; setup_command: string; test_command: string }) => void; onDelete: () => void; onDeprecate: () => void }) {
+export function ContextModal({ project, agents, onSetDefaultAgent, onClose, onSave, onDelete, onDeprecate }: { project: ProjectRow; agents: AgentsBundle; onSetDefaultAgent: (agent: string) => void; onClose: () => void; onSave: (p: { name: string; sub: string; color: string; avatar_kind: "letter" | "icon" | "image"; avatar_value: string; context: string; send_context: number; repo_path: string; branch: string; dev_command: string; setup_command: string; test_command: string }) => void; onDelete: () => void; onDeprecate: () => void }) {
   const [name, setName] = useState(project.name);
   const [sub, setSub] = useState(project.sub);
   const [color, setColor] = useState(project.color);
   const [avatar, setAvatar] = useState<AvatarDraft>({ kind: project.avatar_kind, value: project.avatar_value });
   const [context, setContext] = useState(project.context);
+  const [sendContext, setSendContext] = useState(project.send_context !== 0);
   const [repo, setRepo] = useState(project.repo_path);
   const [branch, setBranch] = useState(project.branch);
   const [devCmd, setDevCmd] = useState(project.dev_command);
@@ -353,6 +369,7 @@ export function ContextModal({ project, agents, onSetDefaultAgent, onClose, onSa
   const [refreshing, setRefreshing] = useState(false);
   const [refreshErr, setRefreshErr] = useState<string | null>(null);
   const [prevContext, setPrevContext] = useState<string | null>(null);
+  const [refreshEstimate, setRefreshEstimate] = useState<InternalUsageEstimate | null>(null);
   // Edit vs. rendered-markdown preview of the context. Refreshing forces edit
   // (the textarea shows the disabled/loading state).
   const [preview, setPreview] = useState(false);
@@ -373,6 +390,7 @@ export function ContextModal({ project, agents, onSetDefaultAgent, onClose, onSa
   // Fold a polled job state into the UI. Idempotent: applies a finished draft at
   // most once, then acks it so it doesn't resurface on the next modal open.
   const handleState = useCallback((s: RefreshState) => {
+    setRefreshEstimate(s.estimate ?? null);
     if (s.status === "running") { setRefreshing(true); return; }
     if (s.started_at && appliedRef.current !== s.started_at) {
       if (s.status === "done" && s.draft) {
@@ -437,7 +455,7 @@ export function ContextModal({ project, agents, onSetDefaultAgent, onClose, onSa
         )}
         <span className="spacer" />
         <button className="btn btn-ghost" onClick={onClose}>Cancel</button>
-        <button className="btn btn-accent" onClick={() => onSave({ name, sub, color, avatar_kind: avatar.kind, avatar_value: avatar.value, context, repo_path: repo, branch, dev_command: devCmd, setup_command: setupCmd, test_command: testCmd })}>{Icon.check()} Save</button>
+        <button className="btn btn-accent" onClick={() => onSave({ name, sub, color, avatar_kind: avatar.kind, avatar_value: avatar.value, context, send_context: sendContext ? 1 : 0, repo_path: repo, branch, dev_command: devCmd, setup_command: setupCmd, test_command: testCmd })}>{Icon.check()} Save</button>
       </>}>
       <div style={{ display: "flex", gap: 14 }}>
         <div className="field" style={{ flex: 1 }}>
@@ -477,6 +495,11 @@ export function ContextModal({ project, agents, onSetDefaultAgent, onClose, onSa
               disabled={refreshing || !repo}
               title={repo ? "Let an agent read the repo and draft fresh context. Review and edit before saving." : "Set a working directory first"}
             >{Icon.spark()} {refreshing ? "Reading the repo…" : "Refresh with AI"}</button>
+            {refreshEstimate && !refreshing && (
+              <span className="job-cost-hint">
+                {refreshEstimate.source === "project_latest" ? "Last run used" : "Typical run uses"} {fmtJobCost(refreshEstimate)}
+              </span>
+            )}
           </div>
         </div>
         {showPreview ? (
@@ -497,6 +520,13 @@ export function ContextModal({ project, agents, onSetDefaultAgent, onClose, onSa
           <div className="hlp">Drafted from the repo. Review and edit it, then Save — or Undo to revert.</div>
         ) : (
           <div className="hlp">Be specific about stack, conventions, and constraints. Every task in this project inherits it.</div>
+        )}
+        <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8, fontSize: 12.5, color: "var(--ink-2)", cursor: "pointer" }}>
+          <input type="checkbox" checked={sendContext} onChange={(e) => setSendContext(e.target.checked)} />
+          Include this context in new agent sessions
+        </label>
+        {!sendContext && (
+          <div className="hlp">New tasks will start without the saved context (task details and orchestrator tools are still included). Each task can override this when it starts.</div>
         )}
       </div>
       <div style={{ display: "flex", gap: 14 }}>
@@ -644,8 +674,8 @@ export function NewProjectModal({ onClose, onCreate, onOpenImport }: { onClose: 
   // until a project exists). Users who want an image just save first, then edit.
   const [avatar, setAvatar] = useState<AvatarDraft>({ kind: "letter", value: "" });
   const showImport = clientFeatures().folderImport && !!onOpenImport;
-  // Where the code comes from: a fresh/local folder (the greenfield path) or a
-  // clone of one of the user's GitHub repos (the onboarding path).
+  // Where the code comes from: a local folder — existing repo or greenfield —
+  // or a clone of one of the user's GitHub repos (the onboarding path).
   const [mode, setMode] = useState<"fresh" | "clone">("fresh");
   const [cloneSpec, setCloneSpec] = useState(""); // owner/repo or pasted URL
   const [cloning, setCloning] = useState(false);
@@ -705,7 +735,7 @@ export function NewProjectModal({ onClose, onCreate, onOpenImport }: { onClose: 
       <div className="field">
         <div className="lab">{Icon.folder()} Code</div>
         <div className="seg">
-          <button className={mode === "fresh" ? "on" : ""} onClick={() => setMode("fresh")}>Start fresh</button>
+          <button className={mode === "fresh" ? "on" : ""} onClick={() => setMode("fresh")}>Local folder</button>
           <button className={mode === "clone" ? "on" : ""} onClick={() => setMode("clone")}>{Icon.github()} Clone from GitHub</button>
           {showImport && (
             <button onClick={onOpenImport} title="Scan a parent folder for existing git repos and import them">{Icon.folder()} Import from folder</button>
@@ -714,7 +744,7 @@ export function NewProjectModal({ onClose, onCreate, onOpenImport }: { onClose: 
       </div>
       {mode === "fresh" ? (
         <div className="field">
-          <div className="lab">Working dir <span className="opt">— optional, can add later</span></div>
+          <div className="lab">Working dir <span className="opt">— pick an existing repo or folder, or leave blank to start fresh and add one later</span></div>
           <div style={{ display: "flex", gap: 8 }}>
             <input type="text" className="ctx-mono" style={{ flex: 1, minWidth: 0 }} value={repo} placeholder="/Users/you/code/project" onChange={(e) => setRepo(e.target.value)} />
             <BrowseDirButton initial={repo} onPick={setRepo} />
